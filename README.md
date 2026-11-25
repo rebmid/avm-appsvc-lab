@@ -55,7 +55,7 @@ az ad signed-in-user show --query "{upn:userPrincipalName,id:id}" -o json   # yo
 
 ```powershell
 mkdir C:\src; cd C:\src
-git clone <lab-repository-url> avm-appsvc-lab      # or unzip the file you were sent to C:\src\avm-appsvc-lab
+git clone https://github.com/rebmid/avm-appsvc-lab.git avm-appsvc-lab      # or unzip the file you were sent to C:\src\avm-appsvc-lab
 $lab = "C:\src\avm-appsvc-lab"
 ```
 
