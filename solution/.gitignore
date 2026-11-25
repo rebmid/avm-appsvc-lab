@@ -1,0 +1,20 @@
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+crash.log
+crash.*.log
+tfplan
+*.tfplan
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
+
+# Local values (commit terraform.tfvars.example, never real values)
+terraform.tfvars
+*.auto.tfvars
+
+# Lock file IS committed so provider versions are reproducible in CI.

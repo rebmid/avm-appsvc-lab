@@ -1,0 +1,64 @@
+module "key_vault" {
+  source  = "Azure/avm-res-keyvault-vault/azurerm"
+  version = "0.13.2"
+
+  name      = local.names.key_vault
+  location  = var.location
+  parent_id = module.resource_group.resource_id
+  tenant_id = data.azurerm_client_config.current.tenant_id
+  sku_name  = "standard"
+  tags      = var.tags
+
+  # The AVM default is public access ON; we turn it off and rely on the private endpoint.
+  public_network_access_enabled = false
+  network_acls = {
+    bypass         = "AzureServices"
+    default_action = "Deny"
+  }
+
+  # Azure RBAC (not access policies): the web app's identity can read secrets, nothing else.
+  role_assignments = {
+    app_reads_secrets = {
+      role_definition_id_or_name = "Key Vault Secrets User"
+      principal_id               = module.app_identity.principal_id
+      principal_type             = "ServicePrincipal"
+    }
+  }
+
+  private_endpoints = {
+    vault = {
+      name                          = "pe-${local.names.key_vault}"
+      subnet_resource_id            = module.virtual_network.subnets["private_endpoints"].resource_id
+      subresource_name              = "vault"
+      private_dns_zone_resource_ids = [local.private_dns_zone_ids["key_vault"]]
+      tags                          = var.tags
+    }
+  }
+
+  diagnostic_settings = local.diagnostic_settings
+  enable_telemetry    = true
+}
+
+# Demo secret the web app reads through a Key Vault reference.
+# It is written with the ARM control plane (azapi) rather than the data plane, so
+# this works even though the vault has public network access disabled and the
+# pipeline runner is not inside the VNet.
+resource "random_password" "demo_secret" {
+  length  = 32
+  special = false
+}
+
+resource "azapi_resource" "demo_secret" {
+  type      = "Microsoft.KeyVault/vaults/secrets@2023-07-01"
+  name      = "demo-api-key"
+  parent_id = module.key_vault.resource_id
+
+  body = {
+    properties = {}
+  }
+  sensitive_body = {
+    properties = {
+      value = random_password.demo_secret.result
+    }
+  }
+}

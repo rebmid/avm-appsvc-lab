@@ -1,0 +1,15 @@
+# Opens a PR when a newer AVM module or provider version is available.
+# This is how pinned versions (the AVM best practice) stay current without surprise upgrades.
+version: 2
+updates:
+  - package-ecosystem: "terraform"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      avm-modules:
+        patterns: ["Azure/avm-*"]
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"

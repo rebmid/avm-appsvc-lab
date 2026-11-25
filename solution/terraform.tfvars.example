@@ -1,0 +1,20 @@
+# Copy to terraform.tfvars and fill in. terraform.tfvars is git-ignored.
+# Find your values with:  az ad signed-in-user show --query "{upn:userPrincipalName,id:id}" -o json
+
+sql_entra_admin_login     = "you@yourcompany.com"
+sql_entra_admin_object_id = "00000000-0000-0000-0000-000000000000"
+
+workload    = "app"
+environment = "dev"
+
+tags = {
+  environment = "lab"
+  owner       = "you@yourcompany.com"
+}
+
+# Hub-and-spoke with central private DNS? Uncomment and use your hub zone IDs.
+# existing_private_dns_zone_ids = {
+#   key_vault = "/subscriptions/<hub-sub>/resourceGroups/<dns-rg>/providers/Microsoft.Network/privateDnsZones/privatelink.vaultcore.azure.net"
+#   sql       = "/subscriptions/<hub-sub>/resourceGroups/<dns-rg>/providers/Microsoft.Network/privateDnsZones/privatelink.database.windows.net"
+#   web_app   = "/subscriptions/<hub-sub>/resourceGroups/<dns-rg>/providers/Microsoft.Network/privateDnsZones/privatelink.azurewebsites.net"
+# }
