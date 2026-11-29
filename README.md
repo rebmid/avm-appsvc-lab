@@ -151,25 +151,31 @@ Files in `part4-cicd/`:
 | `.github/workflows/terraform-cd.yml` | On merge to `main`: plan, then apply of the **exact saved plan** after a reviewer approves the `dev` environment |
 | `.github/dependabot.yml` | Weekly PRs when a newer AVM module or provider version exists |
 | `.github/copilot-instructions.md` | Rules GitHub Copilot follows in this repo (pin versions, AVM first, no secrets) |
-| `bootstrap.ps1` | One-time creation of state storage, two OIDC identities (plan and apply) and the GitHub variables |
+| `config/dev.tfvars` | Non-secret settings (region, names, tags) used by the workflows. **Edit this to match the region you deployed to** |
+| `bootstrap.ps1` | One-time, re-runnable creation of state storage, two OIDC identities (plan and apply), the GitHub variables and the approval gate |
 
 To run it in your own organization:
 
 ```powershell
-# 1. Create an empty GitHub repo, push the merged lab files (use solution/) to main.
-# 2. Bootstrap Azure and GitHub (needs az and gh logged in):
-./bootstrap.ps1 -GitHubOrg <org> -GitHubRepo <repo> -ConfigureGitHub `
+# 1. Edit config/dev.tfvars (region, tags). Create an empty GitHub repo.
+# 2. Bootstrap Azure and GitHub (needs az and gh logged in; gh needs the "workflow" scope to push workflow files):
+./bootstrap.ps1 -GitHubOrg <org> -GitHubRepo <repo> -ConfigureGitHub -ApproverGitHubUser <your-github-username> `
     -SqlEntraAdminLogin "<group or user>" -SqlEntraAdminObjectId "<object id>"
+# 3. Migrate your local state to the remote backend (the script prints the exact command), then push main.
 ```
 
 Then in GitHub:
-1. **Settings > Environments > dev**: add **Required reviewers**.
-2. **Settings > Branches**: protect `main` (require a pull request and the CI checks).
-3. Create a branch, change a tag in `terraform.tfvars` (or a variable default), open a pull request, read the plan comment, merge, approve the `dev` deployment, watch the apply.
+1. Optional: **Settings > Branches**: protect `main` (require a pull request and the CI checks).
+2. Create a branch, change a tag in `config/dev.tfvars`, open a pull request, read the plan comment, merge, approve the `dev` deployment, watch the apply.
 
-Migrate your local state once: `terraform init -migrate-state` with the same `-backend-config` values the workflows use (the bootstrap script prints them).
+Migrate your local state once with the `terraform init -migrate-state -backend-config=...` command the bootstrap script prints. Run it **after** `terraform apply` of Parts 1 to 3 so the plan in CI has nothing to recreate. Make sure `config/dev.tfvars` matches your local `terraform.tfvars` (region and tags), or the first CI plan shows differences.
 
-> **Environments and approvals:** environments on private repositories need a GitHub Team (or higher) organization; Free-plan private repos cannot use them. Confirm that required reviewers are available on your plan before you rely on the approval gate (https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments).
+Things worth knowing:
+- **OIDC subject format.** Newer GitHub organizations put immutable IDs in the token subject (`repo:org@<id>/repo@<id>`). The bootstrap script reads the right prefix from GitHub. If you create federated credentials by hand, copy the subject from the error message of a failed login (`AADSTS700213`) or from `gh api repos/<org>/<repo>/actions/oidc/customization/sub`.
+- **The saved plan is sensitive.** The plan artifact that the apply job downloads contains sensitive values (for example the demo secret). It expires after a day, but only use this pattern in **private** repositories for real workloads.
+- **PowerShell quoting.** If you run Terraform locally with a var file in PowerShell, quote the flag: `terraform plan "-var-file=config/dev.tfvars"`.
+
+> **Environments and approvals:** on GitHub Free, environments with required reviewers work only on **public** repositories; private repositories need GitHub Team or higher. This lab contains no customer data, so a public repository is fine for the demo (https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments).
 
 ## Clean up
 
@@ -211,5 +217,9 @@ The Key Vault has purge protection on, so it stays soft-deleted for the retentio
 | `.terraform` cannot be deleted or files are empty | The folder is inside OneDrive. Move the lab to a local path |
 | Key Vault reference shows red in the portal | Wait a few minutes for RBAC propagation, check the private DNS zone is linked to the VNet, and check `vnetRouteAllEnabled` is true (Linux apps must route all traffic through the VNet to reach private endpoints; see https://learn.microsoft.com/azure/app-service/app-service-key-vault-references) |
 | Plan wants to recreate the web app after a module bump | Read the module's release notes; bump one module at a time in its own PR |
+| `terraform init` says "Unsupported Terraform Core version" | One module needs Terraform 1.16 or later. Upgrade Terraform (`terraform version` to check) |
+| `az storage account create` fails with `DATA_COSMOS_TABLE` (bootstrap) | A stale Azure CLI extension (`storage-preview`). Run `az extension remove -n storage-preview`, or set `AZURE_EXTENSION_DIR` to an empty folder for that session |
+| Workflow login fails with `AADSTS700213` | The federated credential subject does not match the token. Re-run `bootstrap.ps1` (see "OIDC subject format" in Part 4) |
+| `git push` rejected with `fatal error in commit_refs_rules` | The token lacks the `workflow` scope needed to push `.github/workflows`. Use `gh auth login` with that scope |
 | SQL server fails with `ProvisioningDisabled` ("Provisioning is restricted in this region") | Your subscription restricts Azure SQL in that region. Set `location` and `location_short` in `terraform.tfvars` to an allowed region (for example `westus3` / `wus3`), then `terraform destroy` anything already created in the old region |
 | App Service plan fails with "Current Limit (B1 App Service instances): 0" | No App Service quota in that region for that SKU. Pick another region, or request quota (Portal > Quotas > App Service) |

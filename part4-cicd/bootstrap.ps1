@@ -47,14 +47,26 @@ $suffix = -join ((97..122) + (48..57) | Get-Random -Count 5 | ForEach-Object { [
 $stateAccount = "sttfstate$suffix"
 $repoSlug = "$GitHubOrg/$GitHubRepo"
 
+# The OIDC subject GitHub puts in tokens. Newer organizations use immutable IDs
+# (repo:org@<id>/repo@<id>) instead of repo:org/repo, so ask GitHub instead of guessing.
+$subPrefix = "repo:$repoSlug"
+$detected = & gh api "repos/$repoSlug/actions/oidc/customization/sub" --jq '.sub_claim_prefix // empty' 2>$null
+if ($LASTEXITCODE -eq 0 -and $detected) { $subPrefix = $detected }
+
 Write-Host "Subscription: $($account.name) ($subId)" -ForegroundColor Cyan
 Write-Host "Repository:   $repoSlug" -ForegroundColor Cyan
+Write-Host "OIDC subject: $subPrefix" -ForegroundColor Cyan
 
 # --- State storage -----------------------------------------------------------------------------
 Invoke-Az group create -n $StateResourceGroup -l $Location -o none
-Invoke-Az storage account create -n $stateAccount -g $StateResourceGroup -l $Location `
-  --sku Standard_ZRS --kind StorageV2 --min-tls-version TLS1_2 `
-  --allow-blob-public-access false --allow-shared-key-access false -o none
+# Re-runnable: reuse the state account from a previous run.
+$existingAccount = & az storage account list -g $StateResourceGroup --query "[?starts_with(name,'sttfstate')].name | [0]" -o tsv 2>$null
+if ($existingAccount) { $stateAccount = $existingAccount }
+else {
+  Invoke-Az storage account create -n $stateAccount -g $StateResourceGroup -l $Location `
+    --sku Standard_ZRS --kind StorageV2 --min-tls-version TLS1_2 `
+    --allow-blob-public-access false --allow-shared-key-access false -o none
+}
 Invoke-Az storage account blob-service-properties update --account-name $stateAccount -g $StateResourceGroup `
   --enable-versioning true --enable-delete-retention true --delete-retention-days 14 -o none
 # Created through ARM so no data-plane permission is needed at this point.
@@ -74,14 +86,14 @@ $identities = @{
   plan  = @{
     name     = 'id-tfplan'
     subjects = @{
-      'pull-request'  = "repo:${repoSlug}:pull_request"
-      'env-dev-plan'  = "repo:${repoSlug}:environment:dev-plan"
+      'pull-request'  = "${subPrefix}:pull_request"
+      'env-dev-plan'  = "${subPrefix}:environment:dev-plan"
     }
     roles    = @(@{ role = 'Reader'; scope = $scope })
   }
   apply = @{
     name     = 'id-tfapply'
-    subjects = @{ 'env-dev' = "repo:${repoSlug}:environment:dev" }
+    subjects = @{ 'env-dev' = "${subPrefix}:environment:dev" }
     roles    = @(
       @{ role = 'Contributor'; scope = $scope },
       @{ role = 'Role Based Access Control Administrator'; scope = $scope }
