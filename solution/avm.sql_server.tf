@@ -34,5 +34,5 @@ module "sql_server" {
     }
   }
 
-  enable_telemetry = true
+  enable_telemetry = var.enable_telemetry
 }

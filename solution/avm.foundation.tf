@@ -5,7 +5,7 @@ module "resource_group" {
   name             = local.names.resource_group
   location         = var.location
   tags             = var.tags
-  enable_telemetry = true
+  enable_telemetry = var.enable_telemetry
 }
 
 module "log_analytics" {
@@ -17,7 +17,7 @@ module "log_analytics" {
   parent_id                                 = module.resource_group.resource_id
   log_analytics_workspace_retention_in_days = 30
   tags                                      = var.tags
-  enable_telemetry                          = true
+  enable_telemetry                          = var.enable_telemetry
 }
 
 # One user-assigned identity for the web app. Creating it up front (instead of
@@ -31,5 +31,5 @@ module "app_identity" {
   location            = var.location
   resource_group_name = module.resource_group.name
   tags                = var.tags
-  enable_telemetry    = true
+  enable_telemetry    = var.enable_telemetry
 }

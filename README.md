@@ -101,7 +101,7 @@ Look at:
 - `private_endpoints` on both modules: one block creates the endpoint **and** the DNS zone group.
 - Key Vault uses Azure RBAC; the web app's identity gets only `Key Vault Secrets User`.
 - SQL uses `azuread_authentication_only = true`: there is no SQL password to store, rotate or leak.
-- The demo secret is written with `azapi_resource` (ARM control plane), so it works even though the vault has public access off and your laptop or runner is outside the VNet.
+- The demo secret is written with `azapi_resource_action` (ARM control plane), so it works even though the vault has public access off and your laptop or runner is outside the VNet. ARM cannot delete a secret, so the action only runs on apply; `terraform destroy` removes the secret with the vault.
 
 ## Part 3: App Service (about 15 min)
 
@@ -198,7 +198,7 @@ The Key Vault has purge protection on, so it stays soft-deleted for the retentio
 | B1 plan, Basic database | Premium v3 plan with zone balancing, a General Purpose or higher SQL SKU, failover group per your RTO/RPO |
 | Egress straight to the internet | UDR to the hub firewall; allow the required endpoints |
 | GitHub-hosted runner | A self-hosted runner in the VNet if you need data-plane access to private resources |
-| AVM telemetry on (default) | `enable_telemetry = false` on each module if policy requires it |
+| AVM telemetry off in the lab (`enable_telemetry = false`) | The module default is on. Decide per your policy; with it on, every plan shows ~30 in-place telemetry changes because the record embeds a timestamp |
 
 ## Troubleshooting
 
@@ -211,3 +211,5 @@ The Key Vault has purge protection on, so it stays soft-deleted for the retentio
 | `.terraform` cannot be deleted or files are empty | The folder is inside OneDrive. Move the lab to a local path |
 | Key Vault reference shows red in the portal | Wait a few minutes for RBAC propagation, check the private DNS zone is linked to the VNet, and check `vnetRouteAllEnabled` is true (Linux apps must route all traffic through the VNet to reach private endpoints; see https://learn.microsoft.com/azure/app-service/app-service-key-vault-references) |
 | Plan wants to recreate the web app after a module bump | Read the module's release notes; bump one module at a time in its own PR |
+| SQL server fails with `ProvisioningDisabled` ("Provisioning is restricted in this region") | Your subscription restricts Azure SQL in that region. Set `location` and `location_short` in `terraform.tfvars` to an allowed region (for example `westus3` / `wus3`), then `terraform destroy` anything already created in the old region |
+| App Service plan fails with "Current Limit (B1 App Service instances): 0" | No App Service quota in that region for that SKU. Pick another region, or request quota (Portal > Quotas > App Service) |

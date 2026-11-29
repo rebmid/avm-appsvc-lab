@@ -7,6 +7,11 @@ sql_entra_admin_object_id = "00000000-0000-0000-0000-000000000000"
 workload    = "app"
 environment = "dev"
 
+# Region. Defaults to eastus. Some subscriptions restrict Azure SQL or have no App Service quota in a
+# region (the plan fails with ProvisioningDisabled or a quota error). If that happens, pick another region.
+# location       = "westus3"
+# location_short = "wus3"
+
 tags = {
   environment = "lab"
   owner       = "you@yourcompany.com"

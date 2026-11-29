@@ -22,6 +22,16 @@ variable "location_short" {
   description = "Short region code used in resource names."
 }
 
+variable "enable_telemetry" {
+  type        = bool
+  default     = false
+  description = <<-EOT
+    AVM modules can send an anonymous usage deployment record to Microsoft (enabled by default in the modules).
+    The lab turns it off because the record embeds a timestamp, so every plan shows ~30 in-place changes and
+    hides real ones. Set to true if your organization wants to share usage; expect that plan noise.
+  EOT
+}
+
 variable "tags" {
   type        = map(string)
   default     = {}

@@ -1,3 +1,27 @@
+locals {
+  # These two modules use the older diagnostic settings shape (logs/metrics lists), not
+  # log_groups/log_categories. With neither set, the setting has no categories and ARM
+  # rejects it. A plan only emits metrics; the web app also has log categories.
+  diagnostic_settings_plan = {
+    to_law = {
+      name                  = "send-to-law"
+      workspace_resource_id = module.log_analytics.resource_id
+      metrics               = [{ category = "AllMetrics" }]
+    }
+  }
+  diagnostic_settings_web = {
+    to_law = {
+      name                  = "send-to-law"
+      workspace_resource_id = module.log_analytics.resource_id
+      logs = [
+        { category_group = "allLogs" },
+        { category_group = "audit", enabled = false }, # Azure adds this disabled group itself; declaring it avoids drift
+      ]
+      metrics = [{ category = "AllMetrics" }]
+    }
+  }
+}
+
 module "app_service_plan" {
   source  = "Azure/avm-res-web-serverfarm/azurerm"
   version = "2.1.0"
@@ -12,8 +36,8 @@ module "app_service_plan" {
   zone_balancing_enabled = var.app_service_plan_zone_balancing
   tags                   = var.tags
 
-  diagnostic_settings = local.diagnostic_settings
-  enable_telemetry    = true
+  diagnostic_settings = local.diagnostic_settings_plan
+  enable_telemetry    = var.enable_telemetry
 }
 
 module "web_app" {
@@ -53,15 +77,20 @@ module "web_app" {
   }
 
   # Route all outbound traffic through the VNet so Key Vault references reach the
-  # private-endpoint-only vault. The module exposes this in two places; set both the same.
-  vnet_route_all_traffic = true
+  # private-endpoint-only vault. Azure switches the related routing flags on with it, so
+  # declare them too or every plan shows drift.
+  vnet_route_all_traffic                 = true
+  vnet_application_traffic_enabled       = true
+  virtual_network_backup_restore_enabled = true
+  vnet_content_share_enabled             = true
+  vnet_image_pull_enabled                = true
 
   # Identity used to resolve @Microsoft.KeyVault(...) references.
   key_vault_reference_identity = module.app_identity.resource_id
 
   app_settings = {
     # Resolved by App Service at runtime; the secret value never appears in Terraform outputs or app config.
-    DEMO_API_KEY = "@Microsoft.KeyVault(VaultName=${local.names.key_vault};SecretName=${azapi_resource.demo_secret.name})"
+    DEMO_API_KEY = "@Microsoft.KeyVault(VaultName=${local.names.key_vault};SecretName=${local.demo_secret_name})"
     # Selects which user-assigned identity the app uses with DefaultAzureCredential.
     AZURE_CLIENT_ID = module.app_identity.client_id
   }
@@ -86,6 +115,9 @@ module "web_app" {
     }
   }
 
-  diagnostic_settings = local.diagnostic_settings
-  enable_telemetry    = true
+  diagnostic_settings = local.diagnostic_settings_web
+  enable_telemetry    = var.enable_telemetry
+
+  # The Key Vault reference needs the secret to exist before the app resolves it.
+  depends_on = [azapi_resource_action.demo_secret]
 }

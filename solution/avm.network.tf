@@ -22,7 +22,7 @@ module "virtual_network" {
     app_integration = {
       name           = local.subnets.app_integration.name
       address_prefix = local.subnets.app_integration.address_prefix
-      delegation = [{
+      delegations = [{
         name = "web-serverfarms"
         service_delegation = {
           name = "Microsoft.Web/serverFarms"
@@ -36,7 +36,7 @@ module "virtual_network" {
   }
 
   diagnostic_settings = local.diagnostic_settings
-  enable_telemetry    = true
+  enable_telemetry    = var.enable_telemetry
 }
 
 # Private DNS zones. Skipped for any zone whose ID you pass in
@@ -72,7 +72,7 @@ module "private_dns_zone" {
     }
   }
 
-  enable_telemetry = true
+  enable_telemetry = var.enable_telemetry
 }
 
 locals {

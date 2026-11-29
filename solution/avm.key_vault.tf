@@ -36,22 +36,29 @@ module "key_vault" {
   }
 
   diagnostic_settings = local.diagnostic_settings
-  enable_telemetry    = true
+  enable_telemetry    = var.enable_telemetry
 }
 
 # Demo secret the web app reads through a Key Vault reference.
 # It is written with the ARM control plane (azapi) rather than the data plane, so
 # this works even though the vault has public network access disabled and the
 # pipeline runner is not inside the VNet.
+# ARM cannot delete secrets (DeleteNotSupported), so this is an action that only runs
+# on apply: terraform destroy skips it and the secret goes away with the vault.
+locals {
+  demo_secret_name = "demo-api-key"
+}
+
 resource "random_password" "demo_secret" {
   length  = 32
   special = false
 }
 
-resource "azapi_resource" "demo_secret" {
-  type      = "Microsoft.KeyVault/vaults/secrets@2023-07-01"
-  name      = "demo-api-key"
-  parent_id = module.key_vault.resource_id
+resource "azapi_resource_action" "demo_secret" {
+  type        = "Microsoft.KeyVault/vaults/secrets@2023-07-01"
+  resource_id = "${module.key_vault.resource_id}/secrets/${local.demo_secret_name}"
+  method      = "PUT"
+  when        = "apply"
 
   body = {
     properties = {}
