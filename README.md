@@ -37,7 +37,7 @@ The lab is additive: each part only **adds** files, so you never edit or delete 
 
 ## Prerequisites
 
-- Terraform 1.10 or later, Azure CLI, Git, VS Code with the HashiCorp Terraform extension
+- **Terraform 1.16 or later** (the Log Analytics AVM module requires it; check with `terraform version`), Azure CLI, Git, VS Code with the HashiCorp Terraform extension
 - An Azure **non-production** subscription where you can create resources and role assignments (Contributor plus Role Based Access Control Administrator, or Owner)
 - Work in a folder **outside OneDrive/SharePoint sync** (for example `C:\src\tf-lab`). Sync clients lock `.terraform` and create 0-byte placeholder files
 - Windows only, once per machine: `git config --global core.longpaths true`

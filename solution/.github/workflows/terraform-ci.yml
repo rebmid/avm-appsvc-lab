@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  TF_VERSION: "~> 1.12"
+  TF_VERSION: "~> 1.16"
   TF_IN_AUTOMATION: "true"
   TF_INPUT: "false"
 
@@ -80,7 +80,7 @@ jobs:
         id: plan
         run: |
           set +e
-          terraform plan -no-color -detailed-exitcode -out=tfplan > plan.txt
+          terraform plan -no-color -detailed-exitcode -var-file=config/dev.tfvars -out=tfplan > plan.txt
           code=$?
           echo "exitcode=$code" >> "$GITHUB_OUTPUT"
           # Exit code 2 means "changes present", which is not a failure.

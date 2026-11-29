@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  TF_VERSION: "~> 1.12"
+  TF_VERSION: "~> 1.16"
   TF_IN_AUTOMATION: "true"
   TF_INPUT: "false"
   ARM_USE_OIDC: "true"
@@ -51,14 +51,14 @@ jobs:
             -backend-config="key=app-dev.tfstate"
 
       - name: terraform plan
-        run: terraform plan -no-color -out=tfplan
+        run: terraform plan -no-color -var-file=config/dev.tfvars -out=tfplan
 
       - name: Save the exact plan that will be applied
         uses: actions/upload-artifact@v4
         with:
           name: tfplan
           path: tfplan
-          retention-days: 7
+          retention-days: 1
 
   apply:
     name: Apply (dev)

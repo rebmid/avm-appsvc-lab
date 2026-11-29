@@ -26,6 +26,7 @@ param(
   [string] $Location = 'eastus',
   [string] $StateResourceGroup = 'rg-tfstate-lab-001',
   [switch] $ConfigureGitHub,
+  [string] $ApproverGitHubUser,
   [string] $SqlEntraAdminLogin,
   [string] $SqlEntraAdminObjectId
 )
@@ -59,6 +60,14 @@ Invoke-Az storage account blob-service-properties update --account-name $stateAc
 # Created through ARM so no data-plane permission is needed at this point.
 Invoke-Az storage container-rm create --storage-account $stateAccount -g $StateResourceGroup -n tfstate -o none
 $stateId = (Invoke-Az storage account show -n $stateAccount -g $StateResourceGroup --query id -o tsv)
+
+# Owner/Contributor do not include blob data access. Grant it to whoever runs this script so
+# 'terraform init -migrate-state' works locally (this is a user; skipped for service principals).
+$me = & az ad signed-in-user show --query id -o tsv 2>$null
+if ($LASTEXITCODE -eq 0 -and $me) {
+  Invoke-Az role assignment create --assignee-object-id $me --assignee-principal-type User `
+    --role 'Storage Blob Data Contributor' --scope $stateId -o none
+}
 
 # --- Identities + federated credentials -------------------------------------------------------
 $identities = @{
@@ -117,6 +126,13 @@ if ($ConfigureGitHub) {
   }
   foreach ($envName in 'dev-plan', 'dev') {
     & gh api -X PUT "repos/$repoSlug/environments/$envName" --silent
+  }
+  if ($ApproverGitHubUser) {
+    # Required reviewer on the apply environment only (the plan environment has no gate).
+    $approverId = & gh api "users/$ApproverGitHubUser" --jq .id
+    $payload = @{ reviewers = @(@{ type = 'User'; id = [int]$approverId }) } | ConvertTo-Json -Depth 4 -Compress
+    $payload | & gh api -X PUT "repos/$repoSlug/environments/dev" --input - --silent
+    Write-Host "Required reviewer on 'dev': $ApproverGitHubUser" -ForegroundColor Green
   }
   Write-Host "GitHub variables and environments created." -ForegroundColor Green
 }
