@@ -14,7 +14,7 @@ module "virtual_network" {
 
   name          = local.names.vnet
   location      = var.location
-  parent_id     = module.resource_group.resource_id
+  parent_id     = local.resource_group_id
   address_space = [var.vnet_address_space]
   tags          = var.tags
 
@@ -60,7 +60,7 @@ module "private_dns_zone" {
   for_each = local.private_dns_zones_to_create
 
   domain_name = each.value
-  parent_id   = module.resource_group.resource_id
+  parent_id   = local.resource_group_id
   # Private DNS zones are global; location is only used for AVM telemetry.
   location = var.location
   tags     = var.tags

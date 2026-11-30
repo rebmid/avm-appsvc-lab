@@ -1,29 +1,44 @@
 <#
 .SYNOPSIS
-  Pre-flight check for the AVM App Service lab: will this subscription and region accept it?
+  Pre-flight check for the AVM App Service lab: will this subscription, resource group and region accept it?
 
 .DESCRIPTION
   READ-ONLY by default. It creates, changes and deletes nothing unless you pass -Canary.
 
+  Two ways to use it
+    Whole subscription   ./preflight.ps1                         Terraform creates the resource group
+    One resource group   ./preflight.ps1 -ResourceGroup <name>   the group already exists and you have rights on it only
+
   Checks
     1  Azure CLI is signed in, the subscription is enabled, and which offer it is
        (free, trial and credit offers often start with zero App Service quota)
-    2  The resource providers the lab uses are registered
-    3  Your role assignments are enough (create resources AND create role assignments)
-    4  Azure SQL accepts new servers in the SQL region, and which other regions do if it does not
-    5  App Service offers the plan SKU (Linux) in the region
-    6  Azure Policy assignments that usually block this lab: allowed locations, required tags, public access
-    7  The lab VNet range does not overlap VNets that already exist in the subscription
-    8  The lab resource group name is free
+    2  (-ResourceGroup) The group exists, and is in the region you chose
+    3  The resource providers the lab uses are registered
+    4  Your role assignments are enough (create resources AND create role assignments), at the right scope
+    5  Azure SQL accepts new servers in the SQL region, and which other regions do if it does not
+    6  App Service offers the plan SKU (Linux) in the region
+    7  Azure Policy assignments that usually block this lab: allowed locations, required tags, public access, private DNS
+    8  The lab VNet range does not overlap VNets you can see
+    9  The lab names are free (the resource group, or with -ResourceGroup the names inside it)
+
+  With only rights on a resource group, Azure shows you the VNets inside that group but not those elsewhere in
+  the subscription, so the address-overlap check is partial. The script says so instead of printing a false PASS.
+  (Policy is not affected: it is read at the group's scope, which includes what is inherited from above.)
 
   What no read-only check can tell you is App Service quota and physical capacity. The Azure Quota API does
   not cover App Service, and quota is not capacity (a limit of 10 does not mean a VM is free right now).
-  -Canary answers it for real: it creates ONE throwaway resource group with one App Service plan and one
-  empty, private SQL server in the regions you chose, reports the exact result, then deletes the resource group
-  (only the one it created, verified by name and tag). About five minutes; the plan costs a fraction of a cent.
+  -Canary answers it for real: it creates one App Service plan and one empty, private SQL server in the regions
+  you chose, reports the exact result, then deletes what it created. About five minutes; the plan costs a
+  fraction of a cent.
+    Without -ResourceGroup it creates, then deletes, one throwaway resource group that holds them.
+    With -ResourceGroup it creates the two resources INSIDE your group and deletes only those two (matched
+    by exact name and by the created-by tag it set). It never creates, changes or deletes the group.
 
 .PARAMETER SubscriptionId
   Defaults to the subscription az is currently using. The script never runs "az account set".
+
+.PARAMETER ResourceGroup
+  Name of an existing resource group the lab will deploy into (terraform.tfvars: resource_group_name).
 
 .PARAMETER Location
   Region for everything except (optionally) the SQL server. Default eastus.
@@ -32,7 +47,7 @@
   Region for the SQL server. Defaults to -Location. Use it to test the sql_region fallback.
 
 .PARAMETER Tag
-  Tags to put on the canary resource group, for example -Tag 'CostCenter=1234','Owner=you@contoso.com'.
+  Tags to put on the canary resources, for example -Tag 'CostCenter=1234','Owner=you@contoso.com'.
   Use it when Azure Policy requires tags (this script lists the required tag names).
 
 .EXAMPLE
@@ -40,16 +55,21 @@
   Read-only check for East US with the lab defaults.
 
 .EXAMPLE
+  ./preflight.ps1 -ResourceGroup rg-tflab-sbx-eus-001
+  Read-only check for deploying into an existing resource group in East US.
+
+.EXAMPLE
   ./preflight.ps1 -Location eastus -SqlLocation centralus
   Check the plan "everything in East US, SQL in Central US".
 
 .EXAMPLE
-  ./preflight.ps1 -Canary -Tag 'CostCenter=1234'
-  Also create and delete the throwaway resource group (needs Contributor).
+  ./preflight.ps1 -ResourceGroup rg-tflab-sbx-eus-001 -Canary -Tag 'CostCenter=1234'
+  Also create and delete the two throwaway resources inside that group (needs Contributor on it).
 #>
 [CmdletBinding()]
 param(
   [string] $SubscriptionId,
+  [string] $ResourceGroup,
   [string] $Location = 'eastus',
   [string] $SqlLocation,
   [string] $AppServicePlanSku = 'B1',
@@ -108,7 +128,13 @@ function Invoke-Az {
 function ConvertFrom-AzJson {
   param($Result)
   if ($Result.Code -ne 0 -or [string]::IsNullOrWhiteSpace($Result.Out)) { return $null }
-  try { return ($Result.Out | ConvertFrom-Json) } catch { return $null }
+  try {
+    $parsed = $Result.Out | ConvertFrom-Json
+    # An empty JSON array unrolls to nothing. Return an empty array so "no results" is not mistaken for a failure.
+    if ($null -eq $parsed) { return , @() }
+    return $parsed
+  }
+  catch { return $null }
 }
 
 function Get-ShortError {
@@ -153,8 +179,11 @@ function Get-SqlCapability {
 # ----------------------------------------------------------------------------------------------- 1. account
 Write-Host ''
 Write-Host 'AVM App Service lab: pre-flight check' -ForegroundColor Cyan
-$mode = if ($Canary) { 'CANARY ON (creates and deletes a throwaway resource group)' } else { 'read-only' }
+$mode = if ($Canary -and $ResourceGroup) { 'CANARY ON (creates and deletes two throwaway resources inside the resource group)' }
+elseif ($Canary) { 'CANARY ON (creates and deletes a throwaway resource group)' }
+else { 'read-only' }
 Write-Host ('  region {0} | SQL region {1} | plan {2} (Linux) | {3}' -f $Location, $SqlLocation, $AppServicePlanSku, $mode)
+if ($ResourceGroup) { Write-Host ('  deploying into the existing resource group: {0}' -f $ResourceGroup) }
 Write-Host ''
 
 $acct = ConvertFrom-AzJson (Invoke-Az account show -o json)
@@ -188,6 +217,32 @@ else {
   Write-Result PASS ('Subscription is Enabled (offer {0}).' -f $offer)
 }
 
+# ----------------------------------------------------------------------------------------------- resource group
+$rgScope = '/subscriptions/{0}/resourceGroups/{1}' -f $sub, $ResourceGroup
+$rgInfo = $null
+if ($ResourceGroup) {
+  $rgShow = Invoke-Az group show -n $ResourceGroup --subscription $sub -o json
+  $rgInfo = ConvertFrom-AzJson $rgShow
+  if (-not $rgInfo) {
+    Write-Result FAIL ("Resource group '{0}' was not found, or this login cannot see it." -f $ResourceGroup) @(
+      (Get-ShortError $rgShow.Err 240),
+      'Ask your platform team to create it and give you Contributor and Role Based Access Control Administrator on it,',
+      'or run without -ResourceGroup and let Terraform create the group (needs permission to create resource groups).')
+  }
+  elseif ((Get-RegionKey $rgInfo.location) -eq (Get-RegionKey $Location)) {
+    Write-Result PASS ("Resource group '{0}' exists in {1}." -f $ResourceGroup, $rgInfo.location)
+  }
+  else {
+    Write-Result WARN ("Resource group '{0}' is in {1}, not {2}." -f $ResourceGroup, $rgInfo.location, $Location) @(
+      ('Terraform still deploys everything to {0} (a group may hold resources from any region), but Azure Policy can require the two to match.' -f $Location),
+      'Use the group in the region you deploy to, or set location in terraform.tfvars to match the group.')
+  }
+  if ($rgInfo -and $rgInfo.tags) {
+    $tagText = @($rgInfo.tags.PSObject.Properties | ForEach-Object { '{0}={1}' -f $_.Name, $_.Value }) -join ', '
+    Write-Result INFO ('Resource group tags: {0}' -f $tagText)
+  }
+}
+
 # ----------------------------------------------------------------------------------------------- 2. providers
 $required = 'Microsoft.Web', 'Microsoft.Sql', 'Microsoft.KeyVault', 'Microsoft.Network', 'Microsoft.OperationalInsights',
 'Microsoft.Insights', 'Microsoft.ManagedIdentity', 'Microsoft.Authorization', 'Microsoft.Resources'
@@ -204,39 +259,66 @@ else {
   }
   else {
     Write-Result WARN ('Not registered: {0}' -f ($missing -join ', ')) @(
-      'The Terraform provider registers its core set itself; the AVM modules (azapi) do not.',
-      'A subscription Owner or Contributor can run: az provider register --namespace <name>')
+      'By default the lab registers no providers (so rights on one resource group are enough); apply would fail with MissingSubscriptionRegistration.',
+      'A subscription Owner or Contributor registers each one once, free: az provider register --namespace <name>',
+      'Or, if you are one, set register_resource_providers = true in terraform.tfvars and let Terraform do it.')
   }
 }
 
-# ----------------------------------------------------------------------------------------------- 3. roles
-$meResult = Invoke-Az ad signed-in-user show --query id -o tsv
-$oid = ("$($meResult.Out)").Trim()
-if ($meResult.Code -ne 0 -or -not $oid) {
-  Write-Result INFO 'Signed in as a service principal or Graph is not readable: role check skipped.'
+# ----------------------------------------------------------------------------------------------- roles
+# $limitedView: with -ResourceGroup and no role at subscription scope or above, Azure only shows you what is
+# assigned or deployed inside that group, so some checks below can only be partial.
+$limitedView = $false
+$isSp = ($acct.user.type -eq 'servicePrincipal')
+if ($isSp) {
+  $oid = "$($acct.user.name)"   # a service principal is addressed by its application id
+  $meCode = 0
 }
 else {
-  $ra = ConvertFrom-AzJson (Invoke-Az role assignment list --assignee $oid --include-inherited --include-groups --subscription $sub -o json)
+  $meResult = Invoke-Az ad signed-in-user show --query id -o tsv
+  $oid = ("$($meResult.Out)").Trim()
+  $meCode = $meResult.Code
+}
+if ($meCode -ne 0 -or -not $oid) {
+  Write-Result INFO 'Microsoft Graph is not readable for this login: role check skipped.'
+}
+else {
+  $raArgs = @('role', 'assignment', 'list', '--assignee', $oid, '--include-inherited', '--subscription', $sub, '-o', 'json')
+  if (-not $isSp) { $raArgs += '--include-groups' }
+  if ($ResourceGroup) { $raArgs += @('--resource-group', $ResourceGroup) }
+  $ra = ConvertFrom-AzJson (Invoke-Az @raArgs)
   if ($null -eq $ra) {
     Write-Result WARN 'Could not read your role assignments.'
   }
   else {
-    $effective = @($ra | Where-Object {
-        $_.scope -eq '/' -or $_.scope -eq ('/subscriptions/{0}' -f $sub) -or $_.scope -like '/providers/Microsoft.Management/managementGroups/*'
-      } | ForEach-Object { $_.roleDefinitionName } | Sort-Object -Unique)
+    $subScopeId = '/subscriptions/{0}' -f $sub
+    $wide = @($ra | Where-Object {
+        $_.scope -eq '/' -or $_.scope -ieq $subScopeId -or $_.scope -like '/providers/Microsoft.Management/managementGroups/*'
+      })
+    $atRg = @()
+    if ($ResourceGroup) { $atRg = @($ra | Where-Object { $_.scope -ieq $rgScope }) }
+    $effective = @(($wide + $atRg) | ForEach-Object { $_.roleDefinitionName } | Sort-Object -Unique)
+    $limitedView = ([bool]$ResourceGroup) -and ($wide.Count -eq 0)
     $canCreate = @($effective | Where-Object { $_ -in 'Owner', 'Contributor' }).Count -gt 0
     $canAssign = @($effective | Where-Object { $_ -in 'Owner', 'User Access Administrator', 'Role Based Access Control Administrator' }).Count -gt 0
-    $roleText = if ($effective.Count) { $effective -join ', ' } else { 'none at subscription scope or above' }
+    $noneText = if ($ResourceGroup) { 'none on the resource group, the subscription or above' } else { 'none at subscription scope or above' }
+    $roleText = if ($effective.Count) { $effective -join ', ' } else { $noneText }
+    $onGroup = if ($ResourceGroup) { ' on the resource group' } else { '' }
     if ($canCreate -and $canAssign) {
-      Write-Result PASS ('Roles are enough to deploy: {0}.' -f $roleText)
+      if ($limitedView) {
+        Write-Result PASS ('Roles are enough to deploy into the resource group: {0} (granted on the group only, which is all the lab needs).' -f $roleText)
+      }
+      else {
+        Write-Result PASS ('Roles are enough to deploy: {0}.' -f $roleText)
+      }
     }
     elseif ($canCreate) {
       Write-Result FAIL ('Roles can create resources but not role assignments: {0}.' -f $roleText) @(
-        'The lab gives the web app identity Key Vault Secrets User, which needs Role Based Access Control Administrator, User Access Administrator or Owner.')
+        'The lab gives the web app identity Key Vault Secrets User, which needs Role Based Access Control Administrator, User Access Administrator or Owner{0}.' -f $onGroup)
     }
     else {
       Write-Result WARN ('Roles are read-only for deployment: {0}.' -f $roleText) @(
-        'Fine for this read-only check. To deploy you need Contributor plus Role Based Access Control Administrator (or Owner).')
+        'Fine for this read-only check. To deploy you need Contributor plus Role Based Access Control Administrator (or Owner){0}.' -f $onGroup)
     }
     Write-Result INFO 'Only active assignments are visible. If your organization uses PIM, activate the role before deploying.'
   }
@@ -296,11 +378,28 @@ Write-Result INFO 'App Service quota and physical capacity cannot be read throug
   'Portal: Quotas > App Service (Public Preview) > this subscription and region > the plan SKU AND "Total Regional VMs" (needs the Quota Request Operator role to view).',
   'Definitive: run this script with -Canary. https://learn.microsoft.com/troubleshoot/azure/app-service/troubleshoot-non-zone-redundant-quota-requests')
 
-# ----------------------------------------------------------------------------------------------- 6. policy
-$pol = ConvertFrom-AzJson (Invoke-Az policy assignment list --scope ('/subscriptions/{0}' -f $sub) --disable-scope-strict-match -o json)
+# ----------------------------------------------------------------------------------------------- policy
+# REST rather than "az policy assignment list": the CLI leaves out assignments inherited from management groups,
+# which is where landing zones put allowed-locations, required-tag and deny policies. atScope() returns everything
+# that applies to the scope (the scope itself, the subscription and the management groups above it), and it works
+# with rights on a resource group only.
+$polScope = if ($ResourceGroup) { $rgScope } else { '/subscriptions/{0}' -f $sub }
+$polUrl = 'https://management.azure.com{0}/providers/Microsoft.Authorization/policyAssignments?api-version=2022-06-01&$filter=atScope()' -f $polScope
+$polJson = ConvertFrom-AzJson (Invoke-Az rest --method get --url $polUrl -o json)
+$pol = $null
+if ($null -ne $polJson) {
+  $pol = @(@($polJson.value) | Where-Object { $_ } | ForEach-Object {
+      [pscustomobject]@{
+        displayName     = $_.properties.displayName
+        enforcementMode = $_.properties.enforcementMode
+        parameters      = $_.properties.parameters
+        scope           = $_.properties.scope
+      }
+    })
+}
 if ($null -eq $pol) {
   Write-Result WARN 'Could not read Azure Policy assignments (Reader is enough).' @(
-    'Check Portal > Policy > Assignments for: allowed locations, required tags, deny public network access, subnets must have an NSG.')
+    'Check Portal > Policy > Assignments for: allowed locations, required tags, deny public network access, deny private DNS zones, subnets must have an NSG.')
 }
 else {
   $enforced = @($pol | Where-Object { $_.enforcementMode -ne 'DoNotEnforce' })
@@ -323,11 +422,11 @@ else {
     if (($names -contains 'tagName') -and ($a.displayName -notmatch 'inherit|append|add or replace')) {
       $requiredTags += "$($a.parameters.tagName.value)"
     }
-    if ($a.displayName -match 'public network|public endpoint|private link|network security group|NSG|purge|soft delete|local auth|guardrail') {
+    if ($a.displayName -match 'public network|public endpoint|private link|private dns|dns zone|network security group|NSG|purge|soft delete|local auth|guardrail') {
       $hints += $a
     }
   }
-  Write-Result INFO ('{0} enforced policy assignment(s) apply to this subscription (including management groups).' -f $enforced.Count)
+  Write-Result INFO ('{0} enforced policy assignment(s) apply here (including those inherited from management groups).' -f $enforced.Count)
   if ($locProblems.Count -gt 0) {
     Write-Result FAIL 'Azure Policy restricts the regions you chose.' $locProblems
   }
@@ -346,6 +445,9 @@ else {
     $lines = @($hints | Select-Object -First 12 | ForEach-Object { '{0}  [{1}]' -f $_.displayName, (($_.scope -split '/')[-1]) })
     Write-Result INFO 'Assignments that may affect this lab (names only; review the effect in Portal > Policy):' $lines
     Write-Result INFO 'The lab already disables public access on Key Vault and SQL. If policy also denies public access on App Service, set web_public_network_access_enabled = false from the start.'
+    if (@($hints | Where-Object { $_.displayName -match 'private dns|dns zone' }).Count -gt 0) {
+      Write-Result INFO 'If a policy denies creating private DNS zones outside the hub, set existing_private_dns_zone_ids in terraform.tfvars to your hub zones so the lab creates none.'
+    }
   }
 }
 
@@ -369,7 +471,14 @@ else {
     }
   }
   if ($overlaps.Count -eq 0) {
-    Write-Result PASS ('{0} does not overlap any of the {1} VNet(s) in this subscription.' -f $VnetAddressSpace, @($vnets).Count)
+    if ($limitedView) {
+      Write-Result INFO ('{0} does not overlap the {1} VNet(s) you can see (those in the resource group).' -f $VnetAddressSpace, @($vnets).Count) @(
+        'VNets elsewhere in the subscription are hidden from you. Harmless while the lab stays unpeered;',
+        'before peering it, compare with the ranges your network team uses (hub, other spokes, on-premises).')
+    }
+    else {
+      Write-Result PASS ('{0} does not overlap any of the {1} VNet(s) in this subscription.' -f $VnetAddressSpace, @($vnets).Count)
+    }
   }
   else {
     Write-Result WARN ('{0} overlaps an existing VNet.' -f $VnetAddressSpace) (@($overlaps) + @(
@@ -378,39 +487,85 @@ else {
   }
 }
 
-# ----------------------------------------------------------------------------------------------- 8. names
-$rgName = 'rg-{0}-{1}-{2}-001' -f $Workload, $Environment, $LocationShort
-$exists = Invoke-Az group exists -n $rgName --subscription $sub
-if ($exists.Code -ne 0) {
-  Write-Result WARN ('Could not check whether resource group {0} exists.' -f $rgName)
-}
-elseif (("$($exists.Out)").Trim() -eq 'true') {
-  Write-Result WARN ('Resource group {0} already exists.' -f $rgName) @(
-    'Change workload or environment in terraform.tfvars, otherwise Terraform will fail to create it.')
+# ----------------------------------------------------------------------------------------------- names
+if ($ResourceGroup) {
+  # Existing group: Terraform creates the lab's resources in it, so look for names that are already taken there.
+  if ($rgInfo) {
+    $inGroup = ConvertFrom-AzJson (Invoke-Az resource list -g $ResourceGroup --subscription $sub --query '[].{n:name,t:type}' -o json)
+    $core = '{0}-{1}-{2}' -f $Workload, $Environment, $LocationShort
+    $fixed = @("vnet-$core-001", "id-$core-001", "asp-$core-001")
+    if ($null -eq $inGroup) {
+      Write-Result WARN ("Could not list what is already in '{0}'." -f $ResourceGroup)
+    }
+    else {
+      $taken = @(@($inGroup) | Where-Object { $fixed -contains $_.n } | ForEach-Object { $_.n })
+      if ($taken.Count -gt 0) {
+        Write-Result WARN ('These names the lab uses already exist in the resource group: {0}' -f ($taken -join ', ')) @(
+          'Terraform would fail with "already exists". Change workload or environment in terraform.tfvars.')
+      }
+      else {
+        Write-Result PASS ("None of the lab's fixed resource names exist in '{0}' ({1} resource(s) already there)." -f $ResourceGroup, @($inGroup).Count)
+      }
+    }
+  }
 }
 else {
-  Write-Result PASS ('Resource group name {0} is free.' -f $rgName)
+  $rgName = 'rg-{0}-{1}-{2}-001' -f $Workload, $Environment, $LocationShort
+  $exists = Invoke-Az group exists -n $rgName --subscription $sub
+  if ($exists.Code -ne 0) {
+    Write-Result WARN ('Could not check whether resource group {0} exists.' -f $rgName)
+  }
+  elseif (("$($exists.Out)").Trim() -eq 'true') {
+    Write-Result WARN ('Resource group {0} already exists.' -f $rgName) @(
+      'Change workload or environment in terraform.tfvars, or set resource_group_name = "{0}" to deploy into it.' -f $rgName)
+  }
+  else {
+    Write-Result PASS ('Resource group name {0} is free.' -f $rgName)
+  }
 }
 
 # ----------------------------------------------------------------------------------------------- canary
+# Deletes one canary resource, but only if this script created it: the exact name it generated AND the tag it set.
+function Remove-CanaryResource {
+  param([string] $Group, [string] $Name, [string] $Type)
+  $j = ConvertFrom-AzJson (Invoke-Az resource show -g $Group -n $Name --resource-type $Type --subscription $script:sub -o json)
+  if (-not $j) { return 'absent' }
+  if ($j.tags.'created-by' -ne 'preflight.ps1') { return 'not-ours' }
+  $d = Invoke-Az resource delete --ids $j.id -o none
+  if ($d.Code -eq 0) { return 'deleted' }
+  return 'failed'
+}
+
 if ($Canary) {
   Write-Host ''
   Write-Host 'Canary: real create and delete of the two capacity-gated resources' -ForegroundColor Cyan
   $rand = -join ((97..122) + (48..57) | Get-Random -Count 5 | ForEach-Object { [char]$_ })
-  $rg = 'rg-tflab-canary-{0}' -f $rand
-  $created = $false
+  $planName = 'asp-canary-{0}' -f $rand
+  $sqlName = 'sql-canary-{0}' -f $rand
+  $rg = if ($ResourceGroup) { $ResourceGroup } else { 'rg-tflab-canary-{0}' -f $rand }
+  $created = $false   # true only for the throwaway group created in whole-subscription mode
+  $tagArgs = @('purpose=terraform-lab-canary', 'created-by=preflight.ps1', ('delete-after=' + (Get-Date -Format 'yyyy-MM-dd'))) + @($Tag)
   try {
-    $tagArgs = @('purpose=terraform-lab-canary', 'created-by=preflight.ps1', ('delete-after=' + (Get-Date -Format 'yyyy-MM-dd'))) + @($Tag)
-    $createArgs = @('group', 'create', '-n', $rg, '-l', $Location, '--subscription', $sub, '-o', 'none', '--tags') + $tagArgs
-    $r = Invoke-Az @createArgs
-    if ($r.Code -ne 0) {
-      Write-Result FAIL ('Canary: could not create resource group in {0}: {1}' -f $Location, (Get-ShortError $r.Err)) @(
-        'If Azure Policy requires tags, pass them with -Tag (the policy check above lists the names).')
-      throw 'canary-stop'
+    if ($ResourceGroup) {
+      if (-not $rgInfo) {
+        Write-Result FAIL ("Canary: resource group '{0}' was not found, so there is nowhere to create the two resources." -f $ResourceGroup)
+        throw 'canary-stop'
+      }
     }
-    $created = $true
+    else {
+      $createArgs = @('group', 'create', '-n', $rg, '-l', $Location, '--subscription', $sub, '-o', 'none', '--tags') + $tagArgs
+      $r = Invoke-Az @createArgs
+      if ($r.Code -ne 0) {
+        Write-Result FAIL ('Canary: could not create resource group in {0}: {1}' -f $Location, (Get-ShortError $r.Err)) @(
+          'If Azure Policy requires tags, pass them with -Tag (the policy check above lists the names).',
+          'With rights on one resource group only, run with -ResourceGroup <name> instead.')
+        throw 'canary-stop'
+      }
+      $created = $true
+    }
 
-    $p = Invoke-Az appservice plan create -g $rg -n ('asp-canary-{0}' -f $rand) -l $Location --sku $AppServicePlanSku --is-linux --subscription $sub -o none
+    $planArgs = @('appservice', 'plan', 'create', '-g', $rg, '-n', $planName, '-l', $Location, '--sku', $AppServicePlanSku, '--is-linux', '--subscription', $sub, '-o', 'none', '--tags') + $tagArgs
+    $p = Invoke-Az @planArgs
     if ($p.Code -eq 0) {
       Write-Result PASS ('Canary: {0} Linux App Service plan was created in {1}. Quota and capacity are available right now.' -f $AppServicePlanSku, $Location)
     }
@@ -436,9 +591,10 @@ if ($Canary) {
       Write-Result WARN 'Canary: SQL server skipped (no Entra user to set as admin). Pass -SqlAdminLogin and -SqlAdminObjectId.'
     }
     else {
-      $s = Invoke-Az sql server create -g $rg -n ('sql-canary-{0}' -f $rand) -l $SqlLocation --enable-ad-only-auth `
-        --external-admin-principal-type User --external-admin-name $login --external-admin-sid $adminOid `
-        --enable-public-network false --subscription $sub -o none
+      $sqlArgs = @('sql', 'server', 'create', '-g', $rg, '-n', $sqlName, '-l', $SqlLocation, '--enable-ad-only-auth',
+        '--external-admin-principal-type', 'User', '--external-admin-name', $login, '--external-admin-sid', $adminOid,
+        '--enable-public-network', 'false', '--subscription', $sub, '-o', 'none', '--tags') + $tagArgs
+      $s = Invoke-Az @sqlArgs
       if ($s.Code -eq 0) {
         Write-Result PASS ('Canary: SQL server (Entra-only, no public access) was created in {0}.' -f $SqlLocation)
       }
@@ -456,7 +612,22 @@ if ($Canary) {
     if ($_.Exception.Message -ne 'canary-stop') { Write-Result FAIL ('Canary stopped: {0}' -f $_.Exception.Message) }
   }
   finally {
-    if ($created) {
+    if ($ResourceGroup) {
+      # Existing group: never touch the group, remove only the two resources this run created.
+      $removed = @(); $stuck = @()
+      foreach ($item in @(@{ n = $sqlName; t = 'Microsoft.Sql/servers' }, @{ n = $planName; t = 'Microsoft.Web/serverFarms' })) {
+        $state = Remove-CanaryResource -Group $rg -Name $item.n -Type $item.t
+        if ($state -eq 'deleted') { $removed += $item.n }
+        elseif ($state -in 'failed', 'not-ours') { $stuck += $item.n }
+      }
+      if ($removed.Count -gt 0) {
+        Write-Result INFO ("Canary resources removed from '{0}': {1}. The resource group itself was not touched." -f $rg, ($removed -join ', '))
+      }
+      if ($stuck.Count -gt 0) {
+        Write-Result WARN ("Could not remove: {0}. Delete them yourself in '{1}' (az resource delete)." -f ($stuck -join ', '), $rg)
+      }
+    }
+    elseif ($created) {
       # Delete only the group this run created: right name pattern AND the tag this script set.
       $g = ConvertFrom-AzJson (Invoke-Az group show -n $rg --subscription $sub -o json)
       if ($g -and ($rg -like 'rg-tflab-canary-*') -and ($g.tags.'created-by' -eq 'preflight.ps1')) {
@@ -479,7 +650,14 @@ $ready = ($c.FAIL -eq 0)
 $verdict = if ($ready) { 'READY' } else { 'NOT READY' }
 $color = if ($ready) { 'Green' } else { 'Red' }
 Write-Host ('Result: {0}  ({1} passed, {2} warning(s), {3} blocking)' -f $verdict, $c.PASS, $c.WARN, $c.FAIL) -ForegroundColor $color
+if ($ResourceGroup -and $rgInfo) {
+  Write-Host ('In terraform.tfvars:  resource_group_name = "{0}"' -f $ResourceGroup)
+}
+if ($limitedView) {
+  Write-Host 'You only have rights on the resource group, so the VNet overlap check only saw the VNets in that group.'
+}
 if ($ready -and -not $Canary) {
-  Write-Host 'Next: run with -Canary for a real create and delete test of App Service and SQL (about five minutes, needs Contributor).'
+  $need = if ($ResourceGroup) { 'needs Contributor on the resource group' } else { 'needs Contributor' }
+  Write-Host ('Next: run with -Canary for a real create and delete test of App Service and SQL (about five minutes, {0}).' -f $need)
 }
 exit $(if ($ready) { 0 } else { 1 })

@@ -11,18 +11,33 @@
     - Federated credentials tied to YOUR repo and GitHub environments
   Optionally sets the GitHub repository variables the workflows read (needs the gh CLI).
 
-  LAB SCOPE: the apply identity is scoped to the subscription because the lab's resource group
-  is created by Terraform. In production, have the platform team pre-create the resource group
-  (or use subscription vending) and scope both identities to it instead.
+  TWO SCOPES
+    Default             Creates its own state resource group, and grants the identities their roles on the
+                        SUBSCRIPTION (the lab's resource group is created by Terraform, so the apply identity
+                        needs to be able to create one). Needs rights on the subscription.
+    -ResourceGroup X    X is an EXISTING resource group (the same one as resource_group_name in terraform.tfvars).
+                        The state storage account and both identities are created INSIDE it, and every role is
+                        granted on that resource group only. Nothing is created or granted at subscription level,
+                        so Contributor plus Role Based Access Control Administrator on X is enough to run this.
+                        terraform destroy does not remove the storage account or identities (they are not in the
+                        Terraform state): see "Clean up" in the README.
+
+.PARAMETER ResourceGroup
+  An existing resource group to use for everything (see TWO SCOPES). Leave out for the default.
 
 .EXAMPLE
   ./bootstrap.ps1 -GitHubOrg contoso -GitHubRepo tf-app-lab -ConfigureGitHub `
+      -SqlEntraAdminLogin 'dba-group' -SqlEntraAdminObjectId '<object-id>'
+
+.EXAMPLE
+  ./bootstrap.ps1 -GitHubOrg contoso -GitHubRepo tf-app-lab -ResourceGroup rg-tflab-sbx-eus-001 -ConfigureGitHub `
       -SqlEntraAdminLogin 'dba-group' -SqlEntraAdminObjectId '<object-id>'
 #>
 [CmdletBinding()]
 param(
   [Parameter(Mandatory)] [string] $GitHubOrg,
   [Parameter(Mandatory)] [string] $GitHubRepo,
+  [string] $ResourceGroup,
   [string] $Location = 'eastus',
   [string] $StateResourceGroup = 'rg-tfstate-lab-001',
   [switch] $ConfigureGitHub,
@@ -47,6 +62,14 @@ $suffix = -join ((97..122) + (48..57) | Get-Random -Count 5 | ForEach-Object { [
 $stateAccount = "sttfstate$suffix"
 $repoSlug = "$GitHubOrg/$GitHubRepo"
 
+if ($ResourceGroup) {
+  # One existing resource group holds everything, and the roles are granted on it alone.
+  $rgInfo = Invoke-Az group show -n $ResourceGroup -o json | ConvertFrom-Json
+  $StateResourceGroup = $ResourceGroup
+  $scope = $rgInfo.id
+  if (-not $PSBoundParameters.ContainsKey('Location')) { $Location = $rgInfo.location }
+}
+
 # The OIDC subject GitHub puts in tokens. Newer organizations use immutable IDs
 # (repo:org@<id>/repo@<id>) instead of repo:org/repo, so ask GitHub instead of guessing.
 $subPrefix = "repo:$repoSlug"
@@ -54,11 +77,12 @@ $detected = & gh api "repos/$repoSlug/actions/oidc/customization/sub" --jq '.sub
 if ($LASTEXITCODE -eq 0 -and $detected) { $subPrefix = $detected }
 
 Write-Host "Subscription: $($account.name) ($subId)" -ForegroundColor Cyan
+if ($ResourceGroup) { Write-Host "Resource group: $ResourceGroup (roles are granted on this group only)" -ForegroundColor Cyan }
 Write-Host "Repository:   $repoSlug" -ForegroundColor Cyan
 Write-Host "OIDC subject: $subPrefix" -ForegroundColor Cyan
 
 # --- State storage -----------------------------------------------------------------------------
-Invoke-Az group create -n $StateResourceGroup -l $Location -o none
+if (-not $ResourceGroup) { Invoke-Az group create -n $StateResourceGroup -l $Location -o none }
 # Re-runnable: reuse the state account from a previous run.
 $existingAccount = & az storage account list -g $StateResourceGroup --query "[?starts_with(name,'sttfstate')].name | [0]" -o tsv 2>$null
 if ($existingAccount) { $stateAccount = $existingAccount }
@@ -161,3 +185,12 @@ Next steps (GitHub UI):
   3. Run locally: terraform init -migrate-state -backend-config="resource_group_name=$StateResourceGroup" `
        -backend-config="storage_account_name=$stateAccount" -backend-config="container_name=tfstate" -backend-config="key=app-dev.tfstate"
 "@
+
+if ($ResourceGroup) {
+  Write-Host @"
+
+Resource group mode: put  resource_group_name = "$ResourceGroup"  in config/dev.tfvars and keep it the same as your
+local terraform.tfvars. Without it the first CI plan tries to create a resource group, which the apply identity
+(rights on this group only) is not allowed to do.
+"@ -ForegroundColor Yellow
+}

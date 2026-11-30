@@ -4,7 +4,7 @@ module "key_vault" {
 
   name      = local.names.key_vault
   location  = var.location
-  parent_id = module.resource_group.resource_id
+  parent_id = local.resource_group_id
   tenant_id = data.azurerm_client_config.current.tenant_id
   sku_name  = "standard"
   tags      = var.tags

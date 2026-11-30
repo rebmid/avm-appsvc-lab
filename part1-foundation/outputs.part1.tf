@@ -1,5 +1,5 @@
 output "resource_group_name" {
-  value = module.resource_group.name
+  value = local.resource_group_name
 }
 
 output "virtual_network_id" {

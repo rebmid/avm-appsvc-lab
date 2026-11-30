@@ -8,13 +8,25 @@ sql_entra_admin_object_id = "00000000-0000-0000-0000-000000000000"
 workload    = "tflab"
 environment = "sbx"
 
-# Region. Defaults to eastus. Run ./preflight.ps1 first: some subscriptions cannot create Azure SQL servers in a
+# Resource group. Left commented out, Terraform creates rg-tflab-sbx-eus-001 (needs permission to create
+# resource groups on the subscription).
+# If your platform team gave you a resource group, name it here instead. Terraform then only reads it (it never
+# creates, changes or deletes it), and Contributor plus Role Based Access Control Administrator on that one group
+# is enough:
+# resource_group_name = "rg-tflab-sbx-eus-001"
+
+# Region. East US by default. Run ./preflight.ps1 first: some subscriptions cannot create Azure SQL servers in a
 # region (ProvisioningDisabled) or have no App Service quota there. If you must change the whole region:
 # location       = "westus3"
 # location_short = "wus3"
 
 # If preflight says only Azure SQL is blocked in `location`, move just the SQL server and keep everything else:
 # sql_region = { location = "westus3", location_short = "wus3" }
+
+# Resource providers (Microsoft.Web, Sql, KeyVault, ...). The lab registers none, so no subscription-level rights
+# are needed. preflight.ps1 lists any that are not registered; a subscription Owner or Contributor registers each
+# once (az provider register --namespace <name>). If you are one, Terraform can do it:
+# register_resource_providers = true
 
 # Sandbox tags. Add any tags your Azure Policy requires (preflight lists them).
 tags = {

@@ -27,6 +27,12 @@ terraform {
 # so nothing environment-specific is committed to the repo.
 provider "azurerm" {
   features {}
-  resource_provider_registrations = "core"
+  # Registering resource providers is a subscription-level action. Off by default (see the variable), so
+  # rights on one resource group are enough and a read-only plan identity does not fail at startup.
+  resource_provider_registrations = var.register_resource_providers ? "core" : "none"
   storage_use_azuread             = true
+}
+
+provider "azapi" {
+  skip_provider_registration = !var.register_resource_providers
 }

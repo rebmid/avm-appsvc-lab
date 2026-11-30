@@ -4,7 +4,7 @@ module "sql_server" {
 
   name                = local.names.sql_server
   location            = local.sql_location
-  resource_group_name = module.resource_group.name
+  resource_group_name = local.resource_group_name
   server_version      = "12.0"
   tags                = var.tags
 

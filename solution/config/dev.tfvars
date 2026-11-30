@@ -11,6 +11,10 @@ environment    = "sbx"
 location       = "eastus"
 location_short = "eus"
 
+# Deploying into an existing resource group (see the README)? Name it here, and keep it the same as your local
+# terraform.tfvars. The pipeline identities then need rights on that group only (bootstrap.ps1 -ResourceGroup).
+# resource_group_name = "rg-tflab-sbx-eus-001"
+
 # If your local terraform.tfvars needs sql_region (preflight.ps1 tells you), repeat it here:
 # sql_region = { location = "westus3", location_short = "wus3" }
 

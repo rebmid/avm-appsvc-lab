@@ -28,7 +28,7 @@ module "app_service_plan" {
 
   name         = local.names.plan
   location     = var.location
-  parent_id    = module.resource_group.resource_id
+  parent_id    = local.resource_group_id
   os_type      = "Linux"
   sku_name     = var.app_service_plan_sku
   worker_count = var.app_service_plan_worker_count
@@ -46,7 +46,7 @@ module "web_app" {
 
   name                     = local.names.web_app
   location                 = var.location
-  parent_id                = module.resource_group.resource_id
+  parent_id                = local.resource_group_id
   service_plan_resource_id = module.app_service_plan.resource_id
   kind                     = "webapp"
   os_type                  = "Linux"

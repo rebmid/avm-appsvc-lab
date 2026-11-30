@@ -13,13 +13,30 @@ variable "environment" {
 variable "location" {
   type        = string
   default     = "eastus"
-  description = "Azure region for all resources. Run preflight.ps1 first: it checks Azure SQL and App Service in this region."
+  description = "Azure region for all resources. East US by default. Run preflight.ps1 first: it checks Azure SQL and App Service in this region."
 }
 
 variable "location_short" {
   type        = string
   default     = "eus"
   description = "Short region code used in resource names."
+}
+
+variable "resource_group_name" {
+  type        = string
+  default     = null
+  description = <<-EOT
+    Leave null and Terraform creates the resource group (rg-<workload>-<environment>-<region>-001). That needs
+    permission to create resource groups on the subscription.
+    Or set it to the name of a resource group that already exists, for example one your platform team created
+    for you. Terraform then deploys into it and only reads it: it never creates, changes or deletes the group
+    itself, and Contributor plus Role Based Access Control Administrator on that one group is enough.
+  EOT
+
+  validation {
+    condition     = var.resource_group_name == null || length(trimspace(coalesce(var.resource_group_name, "x"))) > 0
+    error_message = "Set resource_group_name to the exact name of an existing resource group, or remove the line to let Terraform create one."
+  }
 }
 
 variable "enable_telemetry" {
@@ -29,6 +46,18 @@ variable "enable_telemetry" {
     AVM modules can send an anonymous usage deployment record to Microsoft (enabled by default in the modules).
     The lab turns it off because the record embeds a timestamp, so every plan shows ~30 in-place changes and
     hides real ones. Set to true if your organization wants to share usage; expect that plan noise.
+  EOT
+}
+
+variable "register_resource_providers" {
+  type        = bool
+  default     = false
+  description = <<-EOT
+    false (default): Terraform registers no Azure resource providers, so it needs no subscription-level rights and
+    a read-only plan identity works. preflight.ps1 lists any provider the lab needs that is not registered yet; a
+    subscription Owner or Contributor registers it once (free): az provider register --namespace <name>.
+    true: let the azurerm and azapi providers register what they need. Needs Contributor or Owner on the
+    subscription, and the azurerm "core" set also includes providers this lab never uses.
   EOT
 }
 

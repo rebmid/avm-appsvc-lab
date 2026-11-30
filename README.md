@@ -20,7 +20,7 @@ Resource group
      └─ Passwordless SQL connection string (managed identity)
 ```
 
-**A sandbox by design.** Everything lives in one resource group (`rg-tflab-sbx-eus-001`) with its own VNet and its own private DNS zones. Nothing is peered to a hub and nothing outside that resource group is created or changed (the one subscription-level effect is registering resource providers: free and one-time). Every resource is named `...tflab-sbx...` and tagged `purpose` and `delete-after`, and there are no locks, so the whole lab is removed in one step (see [Clean up](#clean-up)). It uses the cheapest SKUs that still show the private-endpoint pattern: about $1.34 a day (see [What it costs](#what-it-costs)).
+**A sandbox by design, in one resource group.** Everything lives in a single resource group with its own VNet and its own private DNS zones, in **East US** by default. Either Terraform creates that group (`rg-tflab-sbx-eus-001`), or you name one that already exists (`resource_group_name`), for example a group your platform team created for you in a shared dev subscription. With an existing group Terraform only reads it, and **Contributor plus Role Based Access Control Administrator on that one group is enough**: no subscription-level rights. Nothing is peered to a hub, and nothing outside the resource group is created or changed (the lab registers no resource providers by default). Every resource is named `...tflab-sbx...` and tagged `purpose` and `delete-after`, and there are no locks, so the whole lab is removed in one step (see [Clean up](#clean-up)). It uses the cheapest SKUs that still show the private-endpoint pattern: about $1.34 a day (see [What it costs](#what-it-costs)).
 
 **Time:** about 2.5 hours in the workshop. Parts 1 to 3 are hands-on. Part 4 is a facilitator demo you repeat later in your own GitHub organization.
 
@@ -40,14 +40,16 @@ The lab is additive: each part only **adds** files, so you never edit or delete 
 ## Prerequisites
 
 - **Terraform 1.16 or later** (the Log Analytics AVM module requires it; check with `terraform version`), Azure CLI, Git, VS Code with the HashiCorp Terraform extension
-- An Azure **non-production** subscription where you can create resources and role assignments (Contributor plus Role Based Access Control Administrator, or Owner)
+- An Azure **non-production** subscription, or just a **resource group** in one. Two ways to run it:
+  - **A resource group that already exists** (your platform team created it): you name it in `resource_group_name`, and Contributor plus Role Based Access Control Administrator **on that resource group** is all you need.
+  - **Terraform creates the resource group:** you need Contributor plus Role Based Access Control Administrator (or Owner) on the subscription.
 - Work in a folder **outside OneDrive/SharePoint sync** (for example `C:\src\tf-lab`). Sync clients lock `.terraform` and create 0-byte placeholder files
 - Windows only, once per machine: `git config --global core.longpaths true`
 - Sign in with plain `az login` (browser or Windows Hello), not `az login --use-device-code`. Microsoft recommends blocking the device code flow with Conditional Access, so it may already be blocked in your tenant. Azure also requires multifactor authentication for user sign-ins that create or change resources through the CLI and infrastructure-as-code tools ([details](https://learn.microsoft.com/entra/identity/authentication/concept-mandatory-multifactor-authentication))
 
 ```powershell
 az login
-az account set --subscription "<your sandbox subscription id>"
+az account set --subscription "<your subscription id>"
 $env:ARM_SUBSCRIPTION_ID = (az account show --query id -o tsv)
 az ad signed-in-user show --query "{upn:userPrincipalName,id:id}" -o json   # you need both values below
 ```
@@ -82,14 +84,16 @@ Two resources can be refused for reasons that have nothing to do with Terraform,
 | Azure SQL server | `ProvisioningDisabled` or `RegionDoesNotAllowProvisioning` | The subscription may not create SQL servers in that region | Yes: `preflight.ps1` reads it |
 | App Service plan | `SubscriptionIsOverQuotaForSku` ("Current Limit (B1 App Service instances): 0") or "No available instances to satisfy this request" | No quota for that SKU in that region, or no physical capacity right now | No. Quota is not exposed through an API, and quota is not capacity |
 
-`preflight.ps1` (in the lab folder you clone in Part 0, below) checks everything that can be read without deploying: sign-in, subscription offer, resource providers, your roles, the SQL region, whether B1 Linux is offered, Azure Policy (allowed locations, required tags, public access), VNet address overlap and name collisions. It is read-only.
+`preflight.ps1` (in the lab folder you clone in Part 0, below) checks everything that can be read without deploying: sign-in, subscription offer, your resource group, resource providers, your roles (on the group or above), the SQL region, whether B1 Linux is offered, Azure Policy that applies to the group (including what is inherited from management groups: allowed locations, required tags, public access, private DNS), VNet address overlap and name collisions. It is read-only. With rights on only a resource group, Azure shows you the VNets inside the group but not those elsewhere in the subscription, so the overlap check is partial; the script says so.
 
 ```powershell
-& $lab\preflight.ps1                                  # read-only, a minute or two
-& $lab\preflight.ps1 -Canary -Tag 'CostCenter=1234'   # also a real create and delete (needs Contributor), about five minutes
+& $lab\preflight.ps1 -ResourceGroup <your resource group>                                   # read-only, a minute or two
+& $lab\preflight.ps1 -ResourceGroup <your resource group> -Canary -Tag 'CostCenter=1234'    # also a real create and delete inside that group, about five minutes
 ```
 
-`-Canary` settles the part nobody can read. It creates one throwaway resource group with a B1 plan and an empty, private SQL server in your region, shows the exact Azure error if either is refused, and deletes the resource group it created (verified by name and tag). It takes a few minutes and costs a fraction of a cent. Run it in the subscription you will deploy to, a few days ahead, so a refusal never costs you the session.
+Leave `-ResourceGroup` out if Terraform will create the group.
+
+`-Canary` settles the part nobody can read. It creates a B1 plan and an empty, private SQL server in your region, shows the exact Azure error if either is refused, then deletes only those two resources (matched by the exact names it generated and the `created-by` tag it set). With `-ResourceGroup` it works inside your group and never creates, changes or deletes the group (Contributor on the group is enough); without it, it uses one throwaway resource group and deletes that. It takes a few minutes and costs a fraction of a cent. Run it in the subscription you will deploy to, a few days ahead, so a refusal never costs you the session.
 
 If a region says no, work down this list:
 
@@ -111,10 +115,10 @@ $lab = "C:\src\avm-appsvc-lab"
 
 **The AVM modules are not in the lab folder and you do not download them by hand.** Each `module` block has a `source` (for example `Azure/avm-res-keyvault-vault/azurerm`) and an exact `version`. `terraform init` downloads those modules from the public Terraform Registry into a local `.terraform/` folder. Your machine needs outbound HTTPS to `registry.terraform.io`, `github.com` and `releases.hashicorp.com`. Browse any module's code, inputs and examples at https://aka.ms/avm.
 
-**Check the subscription and region before you build anything** (read-only, a minute or two). Fix every `[FAIL]` it prints; the reasons and fixes are in [Before you deploy](#before-you-deploy-region-quota-and-capacity):
+**Check the subscription, resource group and region before you build anything** (read-only, a minute or two). Fix every `[FAIL]` it prints; the reasons and fixes are in [Before you deploy](#before-you-deploy-region-quota-and-capacity):
 
 ```powershell
-& $lab\preflight.ps1
+& $lab\preflight.ps1 -ResourceGroup <your resource group>      # or just  & $lab\preflight.ps1  if Terraform will create the group
 ```
 
 ```powershell
@@ -124,7 +128,12 @@ Copy-Item $lab\starter\* . -Recurse -Force
 Copy-Item .\terraform.tfvars.example .\terraform.tfvars
 ```
 
-Edit `terraform.tfvars`: set `sql_entra_admin_login` and `sql_entra_admin_object_id` to your values (in real life this is an Entra **group** of DBAs, not a person). Set `delete-after` in `tags` to the day you will remove the sandbox, and add any tags your Azure Policy requires (preflight lists them). If preflight said Azure SQL is blocked in your region, uncomment `sql_region`.
+Edit `terraform.tfvars`:
+- Set `sql_entra_admin_login` and `sql_entra_admin_object_id` to your values (in real life this is an Entra **group** of DBAs, not a person).
+- **Resource group:** if you were given one, uncomment `resource_group_name` and set it to that group's exact name. Terraform then deploys into it and only reads it. Left commented out, Terraform creates `rg-tflab-sbx-eus-001`, which needs permission to create resource groups on the subscription.
+- Set `delete-after` in `tags` to the day you will remove the sandbox, and add any tags your Azure Policy requires (preflight lists them).
+- If preflight said Azure SQL is blocked in your region, uncomment `sql_region`.
+- If preflight listed resource providers that are not registered, ask a subscription Owner or Contributor to register them once (`az provider register --namespace <name>`, free). If you are one, you can instead set `register_resource_providers = true`.
 
 Read `terraform.tf`, `variables.tf` and `locals.tf` before moving on. Notice that every module version in this lab is pinned to an exact number.
 
@@ -138,7 +147,7 @@ terraform apply tfplan
 ```
 
 Look at:
-- `avm.foundation.tf`: the `source` and `version` of each module. Find the same module on https://registry.terraform.io (search `avm-res-resources-resourcegroup`) and compare Inputs and Outputs.
+- `avm.foundation.tf`: the `source` and `version` of each module. Find the same module on https://registry.terraform.io (search `avm-res-resources-resourcegroup`) and compare Inputs and Outputs. Also how `resource_group_name` chooses between creating the resource group and reading an existing one: `local.resource_group_id` is what every other module uses.
 - `avm.network.tf`: `diagnostic_settings = local.diagnostic_settings`. The same interface works on every AVM module.
 - How `private_dns_zone_ids` chooses between a zone created here and one you supply. This is the switch for a hub-and-spoke landing zone with central private DNS.
 
@@ -208,7 +217,7 @@ Files in `part4-cicd/`:
 | `.github/dependabot.yml` | Weekly PRs when a newer AVM module or provider version exists |
 | `.github/copilot-instructions.md` | Rules GitHub Copilot follows in this repo (pin versions, AVM first, no secrets) |
 | `config/dev.tfvars` | Non-secret settings (workload, environment, region, tags) used by the workflows. **Keep it in step with your local `terraform.tfvars`** (same names and region) |
-| `bootstrap.ps1` | One-time, re-runnable creation of state storage, two OIDC identities (plan and apply), the GitHub variables and the approval gate |
+| `bootstrap.ps1` | One-time, re-runnable creation of state storage, two OIDC identities (plan and apply), the GitHub variables and the approval gate. `-ResourceGroup <name>` keeps all of it inside one existing resource group |
 
 To run it in your own organization:
 
@@ -219,6 +228,8 @@ To run it in your own organization:
     -SqlEntraAdminLogin "<group or user>" -SqlEntraAdminObjectId "<object id>"
 # 3. Migrate your local state to the remote backend (the script prints the exact command), then push main.
 ```
+
+**Rights on one resource group only?** Add `-ResourceGroup <name>` (the same group as `resource_group_name`). The state storage account and both identities are created inside that group and every role is granted on it, with nothing at subscription level. Also set `resource_group_name` in `config/dev.tfvars`; otherwise the first CI plan tries to create a resource group, which the apply identity is not allowed to do.
 
 Then in GitHub:
 1. Optional: **Settings > Branches**: protect `main` (require a pull request and the CI checks).
@@ -235,17 +246,40 @@ Things worth knowing:
 
 ## Clean up
 
-The lab is one resource group, so removing it is two commands:
+What "remove the lab" means depends on who owns the resource group. Stopping or deleting the web app is not enough: the App Service plan keeps billing until it is gone.
+
+**Terraform created the resource group** (you left `resource_group_name` out). Two commands remove everything:
 
 ```powershell
-terraform destroy                       # removes everything Terraform created, in dependency order
-az group exists -n <your resource group>    # prints false when it is gone
+terraform destroy
+az group exists -n <your resource group>     # prints false when it is gone
 ```
 
-- **Lost your state** (rebuilt laptop, deleted folder)? Delete the resource group directly: `az group delete -n <your resource group> --yes`.
-- **Prove nothing is left:** `az resource list --tag purpose=terraform-workshop-sandbox -o table` prints nothing when the sandbox is gone.
+If you lost your state (rebuilt laptop, deleted folder), delete the group directly: `az group delete -n <your resource group> --yes`.
+
+**You deployed into an existing resource group** (`resource_group_name` is set). `terraform destroy` removes everything the lab created inside it and leaves the group itself alone, because the group is not yours to delete:
+
+```powershell
+terraform destroy
+az resource list -g <your resource group> --tag purpose=terraform-workshop-sandbox -o table     # prints nothing when the lab is gone
+```
+
+Keep the state until you have destroyed. If you lost it, do not delete the group: ask whoever owns it to empty it, or remove the lab's resources in the portal (they carry the tags from your `tags` variable).
+
+**Also, either way**
 - If you added the `CanNotDelete` locks from the stretch goals, remove them first.
-- Part 4 creates its own resource group for remote state (`rg-tfstate-lab-001`) and two managed identities. Delete that group separately.
+- **Part 4, default mode:** `bootstrap.ps1` created its own resource group for remote state (`rg-tfstate-lab-001`) and two managed identities. Delete that group separately.
+- **Part 4, with `bootstrap.ps1 -ResourceGroup`:** the state storage account (`sttfstate...`) and the two identities live in your resource group, and `terraform destroy` does not remove them because they are not in the Terraform state. Remove them with:
+
+```powershell
+$rg = "<your resource group>"
+az storage account delete -n <the sttfstate... account> -g $rg --yes
+foreach ($n in "id-tfplan", "id-tfapply") {
+  $principal = az identity show -n $n -g $rg --query principalId -o tsv
+  az role assignment delete --assignee $principal --resource-group $rg     # first, so no orphaned assignment is left on the group
+  az identity delete -n $n -g $rg
+}
+```
 
 Two things stay behind briefly on purpose, and neither costs anything nor blocks a redeploy:
 
@@ -254,7 +288,7 @@ Two things stay behind briefly on purpose, and neither costs anything nor blocks
 | Key Vault, soft-deleted | Purge protection is on, so it cannot be purged early. It disappears when the soft-delete period ends (7 days in the lab). Soft-deleted standard vaults are not charged | No: the vault name has a random suffix |
 | Log Analytics workspace, soft-deleted | A deleted workspace is recoverable for 14 days and its name stays reserved meanwhile | No: the workspace name has the random suffix too |
 
-Resource provider registrations also remain. They are free and one-time.
+The lab registers no resource providers by default, so there is nothing at subscription level to undo.
 
 ## Stretch goals
 
@@ -270,8 +304,10 @@ Resource provider registrations also remain. They are free and one-time.
 | Lab behavior | Production change |
 |---|---|
 | Creates its own VNet with a lab address space | Take the spoke VNet from your landing-zone/vending process and peer it to the hub; use IPAM-assigned ranges |
+| Terraform creates the resource group (default) | Your platform team or subscription vending creates and tags the group; set `resource_group_name`. Terraform then only reads it, and the pipeline needs rights on that group alone |
 | Creates 3 private DNS zones in the lab resource group | Pass hub zone IDs in `existing_private_dns_zone_ids`; the pipeline identity needs permission to create DNS zone groups on those zones (Private DNS Zone Contributor or a deployIfNotExists policy) |
-| Subscription-scoped apply identity | Scope to a pre-created resource group; plan identity gets Reader |
+| Subscription-scoped apply identity (default `bootstrap.ps1`) | Scope both identities to the resource group with `bootstrap.ps1 -ResourceGroup`; the plan identity gets Reader |
+| Registers no resource providers (`register_resource_providers = false`) | Keep it false. Providers are registered once through your platform process, so the pipeline never needs subscription-level rights |
 | One environment | One state file, tfvars file and GitHub environment pair per subscription (dev, test, staging, QA, prod) |
 | B1 plan, Basic database, SQL backups `Local` | Premium v3 plan with zone balancing, a General Purpose or higher SQL SKU, `Geo` or `GeoZone` backups and a failover group per your RTO/RPO |
 | Key Vault soft delete 7 days, purge protection on | Keep purge protection on; raise `key_vault_soft_delete_retention_days` (up to 90). It is fixed when the vault is created |
@@ -290,6 +326,10 @@ Resource provider registrations also remain. They are free and one-time.
 | Terraform prompts for variables | `terraform.tfvars` is missing or misnamed. It must be exactly that name |
 | `subscription_id is a required provider property` | Set `$env:ARM_SUBSCRIPTION_ID` |
 | `AuthorizationFailed` on a role assignment | Your identity needs Role Based Access Control Administrator (or Owner), not just Contributor |
+| `Failed to retrieve resource ... module.resource_group[0] ... AuthorizationFailed ... Microsoft.Resources/subscriptions/resourceGroups/read` | You do not have rights on the subscription and `resource_group_name` is not set, so Terraform tried to create a resource group. Set `resource_group_name` to the group you were given |
+| `Resource Group (Subscription: "..." Resource Group Name: "...") was not found` | `resource_group_name` is misspelled, or the group is in another subscription than `ARM_SUBSCRIPTION_ID`, or you have no access to it. Check `az group show -n <name>` |
+| `Warning: Check block assertion failed ... The resource group is not in ...` | The group is in another region than `location`. It still works (everything deploys to `location`), but Azure Policy can require the two to match. Use a group in your region or change `location` |
+| `MissingSubscriptionRegistration` (the subscription is not registered to use namespace ...) | The lab registers no providers by default. Ask a subscription Owner or Contributor to run `az provider register --namespace <name>` (preflight lists which), or set `register_resource_providers = true` if you are one |
 | `.terraform` cannot be deleted or files are empty | The folder is inside OneDrive. Move the lab to a local path |
 | Key Vault reference shows red in the portal | Wait a few minutes for RBAC propagation, check the private DNS zone is linked to the VNet, and check `vnetRouteAllEnabled` is true (Linux apps must route all traffic through the VNet to reach private endpoints; see https://learn.microsoft.com/azure/app-service/app-service-key-vault-references) |
 | Plan wants to recreate the web app after a module bump | Read the module's release notes; bump one module at a time in its own PR |
