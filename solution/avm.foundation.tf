@@ -16,8 +16,10 @@ module "log_analytics" {
   location                                  = var.location
   parent_id                                 = module.resource_group.resource_id
   log_analytics_workspace_retention_in_days = 30
-  tags                                      = var.tags
-  enable_telemetry                          = var.enable_telemetry
+  # Cost guard: the workspace is the lab's only usage-priced meter, so cap it. -1 removes the cap.
+  log_analytics_workspace_daily_quota_gb = var.log_analytics_daily_cap_gb
+  tags                                   = var.tags
+  enable_telemetry                       = var.enable_telemetry
 }
 
 # One user-assigned identity for the web app. Creating it up front (instead of

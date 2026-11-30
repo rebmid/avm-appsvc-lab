@@ -3,7 +3,7 @@ module "sql_server" {
   version = "0.3.0"
 
   name                = local.names.sql_server
-  location            = var.location
+  location            = local.sql_location
   resource_group_name = module.resource_group.name
   server_version      = "12.0"
   tags                = var.tags
@@ -21,12 +21,16 @@ module "sql_server" {
     app = {
       name     = local.names.sql_database
       sku_name = var.sql_database_sku_name
+      # Lab: locally redundant backups (cheapest, nothing copied to another region). Production: Geo or GeoZone.
+      storage_account_type = "Local"
     }
   }
 
   private_endpoints = {
     sql = {
-      name                          = "pe-${local.names.sql_server}"
+      name = "pe-${local.names.sql_server}"
+      # A private endpoint must be in the VNet's region even when the server is not (see sql_region).
+      location                      = var.location
       subnet_resource_id            = module.virtual_network.subnets["private_endpoints"].resource_id
       subresource_name              = "sqlServer"
       private_dns_zone_resource_ids = [local.private_dns_zone_ids["sql"]]

@@ -1,19 +1,19 @@
 variable "workload" {
   type        = string
-  default     = "app"
-  description = "Short workload name used in resource names (lowercase letters and numbers)."
+  default     = "tflab"
+  description = "Short workload name used in resource names (lowercase letters and numbers). The lab default makes every resource easy to recognize, and delete, in a shared subscription."
 }
 
 variable "environment" {
   type        = string
-  default     = "dev"
-  description = "Environment short name: dev, test, stg, qa or prod."
+  default     = "sbx"
+  description = "Environment short name: sbx (sandbox), dev, test, stg, qa or prod."
 }
 
 variable "location" {
   type        = string
   default     = "eastus"
-  description = "Azure region for all resources."
+  description = "Azure region for all resources. Run preflight.ps1 first: it checks Azure SQL and App Service in this region."
 }
 
 variable "location_short" {
@@ -79,12 +79,58 @@ variable "sql_database_sku_name" {
   description = "Lab default is the cheapest SKU. Example production value: GP_Gen5_2."
 }
 
+variable "sql_region" {
+  type = object({
+    location       = string
+    location_short = string
+  })
+  default     = null
+  description = <<-EOT
+    Leave null: the SQL server is created in `location` with everything else.
+    Set it only if preflight.ps1 says Azure SQL cannot create servers in `location` (a subscription-level
+    regional restriction, common in East US). Only the SQL server moves; its private endpoint, DNS and the
+    rest stay in `location`. Example: { location = "westus3", location_short = "wus3" }
+  EOT
+}
+
+variable "key_vault_soft_delete_retention_days" {
+  type        = number
+  default     = 7
+  description = "Days a deleted Key Vault stays recoverable (7 to 90, fixed at creation, free while soft-deleted). The lab uses the minimum so a deleted sandbox disappears quickly; production usually keeps 90."
+
+  validation {
+    condition     = var.key_vault_soft_delete_retention_days >= 7 && var.key_vault_soft_delete_retention_days <= 90 && floor(var.key_vault_soft_delete_retention_days) == var.key_vault_soft_delete_retention_days
+    error_message = "Use a whole number of days from 7 to 90."
+  }
+}
+
+variable "key_vault_purge_protection_enabled" {
+  type        = bool
+  default     = true
+  description = <<-EOT
+    Keep true: it is the production setting and many landing-zone policies require it. With it on, a deleted
+    vault cannot be purged early; it is removed when the soft-delete retention ends, and the vault name is
+    unique per deployment so it cannot block a redeploy. It cannot be turned off once on.
+  EOT
+}
+
+variable "log_analytics_daily_cap_gb" {
+  type        = number
+  default     = 0.1
+  description = "Daily ingestion cap for the Log Analytics workspace, in GB. 0.1 GB a day stays inside the free monthly allowance, so the lab's only usage-priced meter cannot run up a bill. Use -1 for no cap."
+
+  validation {
+    condition     = var.log_analytics_daily_cap_gb == -1 || var.log_analytics_daily_cap_gb >= 0.023
+    error_message = "Use -1 (no cap) or at least 0.023 GB, the minimum Log Analytics accepts."
+  }
+}
+
 # ----------------------------------------------------------------------- App
 
 variable "app_service_plan_sku" {
   type        = string
   default     = "B1"
-  description = "Lab default. Private endpoints and VNet integration need Basic or higher. Production example: P1v3."
+  description = "Lab default and the cheapest SKU that supports private endpoints and VNet integration (Free and Shared do not). If B1 has no quota or capacity in your region try B2, S1 or P0v3. Production example: P1v3."
 }
 
 variable "app_service_plan_worker_count" {

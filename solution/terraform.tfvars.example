@@ -4,17 +4,24 @@
 sql_entra_admin_login     = "you@yourcompany.com"
 sql_entra_admin_object_id = "00000000-0000-0000-0000-000000000000"
 
-workload    = "app"
-environment = "dev"
+# Sandbox names: everything is called <type>-tflab-sbx-<region>-..., so it is obvious what to delete afterwards.
+workload    = "tflab"
+environment = "sbx"
 
-# Region. Defaults to eastus. Some subscriptions restrict Azure SQL or have no App Service quota in a
-# region (the plan fails with ProvisioningDisabled or a quota error). If that happens, pick another region.
+# Region. Defaults to eastus. Run ./preflight.ps1 first: some subscriptions cannot create Azure SQL servers in a
+# region (ProvisioningDisabled) or have no App Service quota there. If you must change the whole region:
 # location       = "westus3"
 # location_short = "wus3"
 
+# If preflight says only Azure SQL is blocked in `location`, move just the SQL server and keep everything else:
+# sql_region = { location = "westus3", location_short = "wus3" }
+
+# Sandbox tags. Add any tags your Azure Policy requires (preflight lists them).
 tags = {
-  environment = "lab"
-  owner       = "you@yourcompany.com"
+  environment  = "lab"
+  purpose      = "terraform-workshop-sandbox"
+  owner        = "you@yourcompany.com"
+  delete-after = "2026-12-31" # the day this sandbox will be removed (YYYY-MM-DD)
 }
 
 # Hub-and-spoke with central private DNS? Uncomment and use your hub zone IDs.

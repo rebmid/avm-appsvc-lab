@@ -9,6 +9,11 @@ module "key_vault" {
   sku_name  = "standard"
   tags      = var.tags
 
+  # Purge protection stays on (production setting, often required by policy). After a destroy the vault waits out
+  # a short, free soft-delete period and disappears; its name is unique per deployment so it never blocks a redeploy.
+  purge_protection_enabled   = var.key_vault_purge_protection_enabled
+  soft_delete_retention_days = var.key_vault_soft_delete_retention_days
+
   # The AVM default is public access ON; we turn it off and rely on the private endpoint.
   public_network_access_enabled = false
   network_acls = {

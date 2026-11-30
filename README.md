@@ -20,6 +20,8 @@ Resource group
      └─ Passwordless SQL connection string (managed identity)
 ```
 
+**A sandbox by design.** Everything lives in one resource group (`rg-tflab-sbx-eus-001`) with its own VNet and its own private DNS zones. Nothing is peered to a hub and nothing outside that resource group is created or changed (the one subscription-level effect is registering resource providers: free and one-time). Every resource is named `...tflab-sbx...` and tagged `purpose` and `delete-after`, and there are no locks, so the whole lab is removed in one step (see [Clean up](#clean-up)). It uses the cheapest SKUs that still show the private-endpoint pattern: about $1.34 a day (see [What it costs](#what-it-costs)).
+
 **Time:** about 2.5 hours in the workshop. Parts 1 to 3 are hands-on. Part 4 is a facilitator demo you repeat later in your own GitHub organization.
 
 ## How the repo is organized
@@ -41,6 +43,7 @@ The lab is additive: each part only **adds** files, so you never edit or delete 
 - An Azure **non-production** subscription where you can create resources and role assignments (Contributor plus Role Based Access Control Administrator, or Owner)
 - Work in a folder **outside OneDrive/SharePoint sync** (for example `C:\src\tf-lab`). Sync clients lock `.terraform` and create 0-byte placeholder files
 - Windows only, once per machine: `git config --global core.longpaths true`
+- Sign in with plain `az login` (browser or Windows Hello), not `az login --use-device-code`. Microsoft recommends blocking the device code flow with Conditional Access, so it may already be blocked in your tenant. Azure also requires multifactor authentication for user sign-ins that create or change resources through the CLI and infrastructure-as-code tools ([details](https://learn.microsoft.com/entra/identity/authentication/concept-mandatory-multifactor-authentication))
 
 ```powershell
 az login
@@ -48,6 +51,53 @@ az account set --subscription "<your sandbox subscription id>"
 $env:ARM_SUBSCRIPTION_ID = (az account show --query id -o tsv)
 az ad signed-in-user show --query "{upn:userPrincipalName,id:id}" -o json   # you need both values below
 ```
+
+## What it costs
+
+List prices in US dollars for East US (Azure Retail Prices API, 2026-11-30). Your agreement can differ; Cost Management shows your real rate.
+
+| Resource | Price | Per day |
+|---|---|---|
+| App Service plan B1 (Linux), 1 instance | $0.017 per hour | $0.41 |
+| Azure SQL Database Basic (5 DTU, 2 GB) | $0.161 per day | $0.16 |
+| 3 private endpoints (web app, SQL, Key Vault) | $0.01 per hour each | $0.72 |
+| 3 private DNS zones | $0.50 per zone per month | $0.05 |
+| Log Analytics workspace | first 5 GB a month free; the lab caps ingestion at 0.1 GB a day | $0 |
+| Key Vault (standard), managed identity, VNet, subnets | $0.03 per 10,000 Key Vault operations; the rest is free | about $0 |
+| **Total** | | **about $1.34 a day** |
+
+Removed the same day (about 6 hours): roughly **$0.33**. Left for a week: about **$9.40**. Forgotten for a month: about **$40**.
+
+- The private endpoints cost more than the compute. They are the point of the lab, so they stay.
+- Stopping or deleting the web app does **not** stop the charge: the App Service plan bills while it exists ([Microsoft Learn FAQ](https://learn.microsoft.com/troubleshoot/azure/app-service/create-delete-resources-faq-new#delete-or-restore-web-apps-in-azure-app-service)). Remove the whole lab ([Clean up](#clean-up)).
+- Log Analytics is the only usage-priced meter and it is capped. There is no firewall, NAT gateway, VPN or ExpressRoute gateway, or public IP.
+- B1 is the cheapest plan that supports private endpoints and VNet integration; Free and Shared do not ([Learn](https://learn.microsoft.com/azure/app-service/tutorial-secure-ntier-app#review-the-scenario-architecture)).
+
+## Before you deploy: region, quota and capacity
+
+Two resources can be refused for reasons that have nothing to do with Terraform, and both refusals appear late, during `apply`:
+
+| Resource | Error | Cause | Visible without deploying? |
+|---|---|---|---|
+| Azure SQL server | `ProvisioningDisabled` or `RegionDoesNotAllowProvisioning` | The subscription may not create SQL servers in that region | Yes: `preflight.ps1` reads it |
+| App Service plan | `SubscriptionIsOverQuotaForSku` ("Current Limit (B1 App Service instances): 0") or "No available instances to satisfy this request" | No quota for that SKU in that region, or no physical capacity right now | No. Quota is not exposed through an API, and quota is not capacity |
+
+`preflight.ps1` (in the lab folder you clone in Part 0, below) checks everything that can be read without deploying: sign-in, subscription offer, resource providers, your roles, the SQL region, whether B1 Linux is offered, Azure Policy (allowed locations, required tags, public access), VNet address overlap and name collisions. It is read-only.
+
+```powershell
+& $lab\preflight.ps1                                  # read-only, a minute or two
+& $lab\preflight.ps1 -Canary -Tag 'CostCenter=1234'   # also a real create and delete (needs Contributor), about five minutes
+```
+
+`-Canary` settles the part nobody can read. It creates one throwaway resource group with a B1 plan and an empty, private SQL server in your region, shows the exact Azure error if either is refused, and deletes the resource group it created (verified by name and tag). It takes a few minutes and costs a fraction of a cent. Run it in the subscription you will deploy to, a few days ahead, so a refusal never costs you the session.
+
+If a region says no, work down this list:
+
+| Refusal | Fix, in order |
+|---|---|
+| SQL restricted in the region | 1. Set `sql_region` in `terraform.tfvars`: only the SQL server moves; its private endpoint, DNS and everything else stay in `location` (a private endpoint must be in the VNet's region, but the resource it points to can be elsewhere: [Learn](https://learn.microsoft.com/azure/private-link/private-endpoint-overview#private-endpoint-properties)). 2. Open a support request (Issue type "Service and subscription limits", region access) so the region is enabled for good ([Learn](https://learn.microsoft.com/azure/azure-sql/capacity-errors-troubleshoot)) |
+| No App Service quota (limit 0) | 1. Portal > Quotas > App Service (Public Preview): request the SKU. The new limit is the total you want, and a SKU request also raises "Total Regional VMs". 2. Set `app_service_plan_sku` to `B2`, `S1` or `P0v3`. 3. Use another region for the whole lab (`location`, `location_short`) ([Learn](https://learn.microsoft.com/troubleshoot/azure/app-service/troubleshoot-non-zone-redundant-quota-requests)) |
+| "No available instances" | That is capacity, not quota, and a quota increase does not fix it. Retry later, then try another SKU, then another region |
 
 ## Part 0: Get the lab and create the working folder
 
@@ -61,6 +111,12 @@ $lab = "C:\src\avm-appsvc-lab"
 
 **The AVM modules are not in the lab folder and you do not download them by hand.** Each `module` block has a `source` (for example `Azure/avm-res-keyvault-vault/azurerm`) and an exact `version`. `terraform init` downloads those modules from the public Terraform Registry into a local `.terraform/` folder. Your machine needs outbound HTTPS to `registry.terraform.io`, `github.com` and `releases.hashicorp.com`. Browse any module's code, inputs and examples at https://aka.ms/avm.
 
+**Check the subscription and region before you build anything** (read-only, a minute or two). Fix every `[FAIL]` it prints; the reasons and fixes are in [Before you deploy](#before-you-deploy-region-quota-and-capacity):
+
+```powershell
+& $lab\preflight.ps1
+```
+
 ```powershell
 mkdir C:\src\tf-lab; cd C:\src\tf-lab
 git init -b main
@@ -68,7 +124,7 @@ Copy-Item $lab\starter\* . -Recurse -Force
 Copy-Item .\terraform.tfvars.example .\terraform.tfvars
 ```
 
-Edit `terraform.tfvars`: set `sql_entra_admin_login` and `sql_entra_admin_object_id` to your values (in real life this is an Entra **group** of DBAs, not a person).
+Edit `terraform.tfvars`: set `sql_entra_admin_login` and `sql_entra_admin_object_id` to your values (in real life this is an Entra **group** of DBAs, not a person). Set `delete-after` in `tags` to the day you will remove the sandbox, and add any tags your Azure Policy requires (preflight lists them). If preflight said Azure SQL is blocked in your region, uncomment `sql_region`.
 
 Read `terraform.tf`, `variables.tf` and `locals.tf` before moving on. Notice that every module version in this lab is pinned to an exact number.
 
@@ -133,9 +189,9 @@ Run `terraform plan`. You should see **one change** (the web app). That is the w
 Terraform creates the identity and the database; **database users are created inside SQL**, not in ARM. Connect as the Entra admin from a machine that can reach the private endpoint (VPN, jump box, or a self-hosted runner) and run:
 
 ```sql
-CREATE USER [id-app-dev-eus-001] FROM EXTERNAL PROVIDER;   -- use the app_identity_name output
-ALTER ROLE db_datareader ADD MEMBER [id-app-dev-eus-001];
-ALTER ROLE db_datawriter ADD MEMBER [id-app-dev-eus-001];
+CREATE USER [id-tflab-sbx-eus-001] FROM EXTERNAL PROVIDER;   -- use the app_identity_name output
+ALTER ROLE db_datareader ADD MEMBER [id-tflab-sbx-eus-001];
+ALTER ROLE db_datawriter ADD MEMBER [id-tflab-sbx-eus-001];
 ```
 
 This step is deliberately not part of the 2.5 hour hands-on. Discuss how your team would automate it (a pipeline job on a self-hosted runner, or a deployment script).
@@ -151,13 +207,13 @@ Files in `part4-cicd/`:
 | `.github/workflows/terraform-cd.yml` | On merge to `main`: plan, then apply of the **exact saved plan** after a reviewer approves the `dev` environment |
 | `.github/dependabot.yml` | Weekly PRs when a newer AVM module or provider version exists |
 | `.github/copilot-instructions.md` | Rules GitHub Copilot follows in this repo (pin versions, AVM first, no secrets) |
-| `config/dev.tfvars` | Non-secret settings (region, names, tags) used by the workflows. **Edit this to match the region you deployed to** |
+| `config/dev.tfvars` | Non-secret settings (workload, environment, region, tags) used by the workflows. **Keep it in step with your local `terraform.tfvars`** (same names and region) |
 | `bootstrap.ps1` | One-time, re-runnable creation of state storage, two OIDC identities (plan and apply), the GitHub variables and the approval gate |
 
 To run it in your own organization:
 
 ```powershell
-# 1. Edit config/dev.tfvars (region, tags). Create an empty GitHub repo.
+# 1. Edit config/dev.tfvars (names, region, tags). Create an empty GitHub repo.
 # 2. Bootstrap Azure and GitHub (needs az and gh logged in; gh needs the "workflow" scope to push workflow files):
 ./bootstrap.ps1 -GitHubOrg <org> -GitHubRepo <repo> -ConfigureGitHub -ApproverGitHubUser <your-github-username> `
     -SqlEntraAdminLogin "<group or user>" -SqlEntraAdminObjectId "<object id>"
@@ -168,7 +224,7 @@ Then in GitHub:
 1. Optional: **Settings > Branches**: protect `main` (require a pull request and the CI checks).
 2. Create a branch, change a tag in `config/dev.tfvars`, open a pull request, read the plan comment, merge, approve the `dev` deployment, watch the apply.
 
-Migrate your local state once with the `terraform init -migrate-state -backend-config=...` command the bootstrap script prints. Run it **after** `terraform apply` of Parts 1 to 3 so the plan in CI has nothing to recreate. Make sure `config/dev.tfvars` matches your local `terraform.tfvars` (region and tags), or the first CI plan shows differences.
+Migrate your local state once with the `terraform init -migrate-state -backend-config=...` command the bootstrap script prints. Run it **after** `terraform apply` of Parts 1 to 3 so the plan in CI has nothing to recreate. Make sure `config/dev.tfvars` matches your local `terraform.tfvars` (workload, environment, region, `sql_region` if you use it, and tags), or the first CI plan shows differences (different names mean every resource is replaced).
 
 Things worth knowing:
 - **OIDC subject format.** Newer GitHub organizations put immutable IDs in the token subject (`repo:org@<id>/repo@<id>`). The bootstrap script reads the right prefix from GitHub. If you create federated credentials by hand, copy the subject from the error message of a failed login (`AADSTS700213`) or from `gh api repos/<org>/<repo>/actions/oidc/customization/sub`.
@@ -179,19 +235,35 @@ Things worth knowing:
 
 ## Clean up
 
+The lab is one resource group, so removing it is two commands:
+
 ```powershell
-terraform destroy
+terraform destroy                       # removes everything Terraform created, in dependency order
+az group exists -n <your resource group>    # prints false when it is gone
 ```
 
-The Key Vault has purge protection on, so it stays soft-deleted for the retention period. That does not block a redeploy because the vault name has a random suffix.
+- **Lost your state** (rebuilt laptop, deleted folder)? Delete the resource group directly: `az group delete -n <your resource group> --yes`.
+- **Prove nothing is left:** `az resource list --tag purpose=terraform-workshop-sandbox -o table` prints nothing when the sandbox is gone.
+- If you added the `CanNotDelete` locks from the stretch goals, remove them first.
+- Part 4 creates its own resource group for remote state (`rg-tfstate-lab-001`) and two managed identities. Delete that group separately.
+
+Two things stay behind briefly on purpose, and neither costs anything nor blocks a redeploy:
+
+| Left behind | Why | Blocks a redeploy? |
+|---|---|---|
+| Key Vault, soft-deleted | Purge protection is on, so it cannot be purged early. It disappears when the soft-delete period ends (7 days in the lab). Soft-deleted standard vaults are not charged | No: the vault name has a random suffix |
+| Log Analytics workspace, soft-deleted | A deleted workspace is recoverable for 14 days and its name stays reserved meanwhile | No: the workspace name has the random suffix too |
+
+Resource provider registrations also remain. They are free and one-time.
 
 ## Stretch goals
 
-1. Add a Network Security Group to each subnet with the `Azure/avm-res-network-networksecuritygroup/azurerm` module.
-2. Add `lock = { kind = "CanNotDelete" }` to the Key Vault and SQL server.
+1. Add a Network Security Group to each subnet with the `Azure/avm-res-network-networksecuritygroup/azurerm` module. Some landing zones require one on every subnet by policy.
+2. Add `lock = { kind = "CanNotDelete" }` to the Key Vault and SQL server (remove the locks before `terraform destroy`; they exist to stop exactly that).
 3. Add a `test` environment: a second tfvars file and a second state key.
 4. Replace the web app's public default with Application Gateway or Front Door in the hub.
 5. Set `existing_private_dns_zone_ids` to point at your hub zones and confirm `terraform plan` stops creating zones.
+6. Add a budget alert scoped to the lab resource group. A budget alerts you; it does not stop spending, so it complements removing the sandbox, it does not replace it.
 
 ## Adapting this to a real landing zone
 
@@ -201,7 +273,11 @@ The Key Vault has purge protection on, so it stays soft-deleted for the retentio
 | Creates 3 private DNS zones in the lab resource group | Pass hub zone IDs in `existing_private_dns_zone_ids`; the pipeline identity needs permission to create DNS zone groups on those zones (Private DNS Zone Contributor or a deployIfNotExists policy) |
 | Subscription-scoped apply identity | Scope to a pre-created resource group; plan identity gets Reader |
 | One environment | One state file, tfvars file and GitHub environment pair per subscription (dev, test, staging, QA, prod) |
-| B1 plan, Basic database | Premium v3 plan with zone balancing, a General Purpose or higher SQL SKU, failover group per your RTO/RPO |
+| B1 plan, Basic database, SQL backups `Local` | Premium v3 plan with zone balancing, a General Purpose or higher SQL SKU, `Geo` or `GeoZone` backups and a failover group per your RTO/RPO |
+| Key Vault soft delete 7 days, purge protection on | Keep purge protection on; raise `key_vault_soft_delete_retention_days` (up to 90). It is fixed when the vault is created |
+| Log Analytics capped at 0.1 GB a day | Set `log_analytics_daily_cap_gb = -1` (or size it from real ingestion) and send logs to your central workspace |
+| Names `tflab` / `sbx` and a `delete-after` tag | Your naming and tagging standard (`workload`, `environment`, `tags`) |
+| `sql_region` unset (SQL beside everything else) | Keep it unset. `sql_region` is an escape hatch for a regional restriction, not a design: it puts SQL in a different region from the app |
 | Egress straight to the internet | UDR to the hub firewall; allow the required endpoints |
 | GitHub-hosted runner | A self-hosted runner in the VNet if you need data-plane access to private resources |
 | AVM telemetry off in the lab (`enable_telemetry = false`) | The module default is on. Decide per your policy; with it on, every plan shows ~30 in-place telemetry changes because the record embeds a timestamp |
@@ -221,5 +297,6 @@ The Key Vault has purge protection on, so it stays soft-deleted for the retentio
 | `az storage account create` fails with `DATA_COSMOS_TABLE` (bootstrap) | A stale Azure CLI extension (`storage-preview`). Run `az extension remove -n storage-preview`, or set `AZURE_EXTENSION_DIR` to an empty folder for that session |
 | Workflow login fails with `AADSTS700213` | The federated credential subject does not match the token. Re-run `bootstrap.ps1` (see "OIDC subject format" in Part 4) |
 | `git push` rejected with `fatal error in commit_refs_rules` | The token lacks the `workflow` scope needed to push `.github/workflows`. Use `gh auth login` with that scope |
-| SQL server fails with `ProvisioningDisabled` ("Provisioning is restricted in this region") | Your subscription restricts Azure SQL in that region. Set `location` and `location_short` in `terraform.tfvars` to an allowed region (for example `westus3` / `wus3`), then `terraform destroy` anything already created in the old region |
-| App Service plan fails with "Current Limit (B1 App Service instances): 0" | No App Service quota in that region for that SKU. Pick another region, or request quota (Portal > Quotas > App Service) |
+| SQL server fails with `ProvisioningDisabled` ("Provisioning is restricted in this region") or `RegionDoesNotAllowProvisioning` | Your subscription cannot create SQL servers in that region. Set `sql_region` in `terraform.tfvars` (only the SQL server moves) and run `terraform apply` again, or request region access. See [Before you deploy](#before-you-deploy-region-quota-and-capacity) |
+| App Service plan fails with "Current Limit (B1 App Service instances): 0" or `SubscriptionIsOverQuotaForSku` | No quota for that SKU in that region. Request it (Portal > Quotas > App Service), set `app_service_plan_sku` to `B2`, `S1` or `P0v3`, or pick another region |
+| App Service plan fails with "No available instances to satisfy this request" | Capacity, not quota. Retry later, try another SKU, then another region |
