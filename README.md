@@ -129,7 +129,7 @@ This step is deliberately not part of the 2.5 hour hands-on. Discuss how your te
 
 ## Part 4: GitHub Actions delivery (facilitator demo, then repeat later)
 
-Files in `part4-cicd/`:
+Not needed for the deployment above. The pipeline files are in `part4-cicd/`:
 
 | File | Purpose |
 |---|---|
@@ -141,7 +141,14 @@ Files in `part4-cicd/`:
 | `config/dev.tfvars` | Non-secret settings (workload, environment, region, tags) used by the workflows. **Keep it in step with your local `terraform.tfvars`** (same names and region) |
 | `bootstrap.ps1` | One-time, re-runnable creation of state storage, two OIDC identities (plan and apply), the GitHub variables and the approval gate. `-ResourceGroup <name>` keeps all of it inside one existing resource group |
 
-To run it in your own organization:
+To run it in your own organization, first detach your folder from this workshop repository and bring the pipeline files up next to the Terraform files (`backend.tf`, `bootstrap.ps1`, `.github\` and `config\` then sit beside the `.tf` files):
+
+```powershell
+git remote remove origin
+Copy-Item .\part4-cicd\* . -Recurse -Force
+```
+
+Then:
 
 ```powershell
 # 1. Edit config/dev.tfvars (names, region, tags). Create an empty GitHub repo.
