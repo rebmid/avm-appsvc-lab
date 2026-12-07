@@ -22,7 +22,7 @@ Resource group
 
 **A sandbox by design, in one resource group.** Everything lives in a single resource group with its own VNet and its own private DNS zones, in **East US** by default. Either Terraform creates that group (`rg-tflab-sbx-eus-001`), or you name one that already exists (`resource_group_name`), for example a group your platform team created for you in a shared dev subscription. With an existing group Terraform only reads it, and **Contributor plus Role Based Access Control Administrator on that one group is enough**: no subscription-level rights. Nothing is peered to a hub, and nothing outside the resource group is created or changed (the lab registers no resource providers by default). Every resource is named `...tflab-sbx...` and tagged `purpose` and `delete-after`, and there are no locks, so the whole lab is removed in one step (see [Clean up](#clean-up)). It uses the cheapest SKUs that still show the private-endpoint pattern: about $1.34 a day (see [What it costs](#what-it-costs)).
 
-**Time:** about 2.5 hours in the workshop. Parts 1 to 3 are hands-on. Part 4 is a facilitator demo you repeat later in your own GitHub organization.
+**Time:** about 2.5 hours in the workshop. You deploy the whole lab in one go (about 45 minutes hands-on). Part 4 (GitHub Actions) is a facilitator demo you repeat later in your own GitHub organization.
 
 ## How the repo is organized
 
@@ -157,7 +157,7 @@ Then in GitHub:
 1. Optional: **Settings > Branches**: protect `main` (require a pull request and the CI checks).
 2. Create a branch, change a tag in `config/dev.tfvars`, open a pull request, read the plan comment, merge, approve the `dev` deployment, watch the apply.
 
-Migrate your local state once with the `terraform init -migrate-state -backend-config=...` command the bootstrap script prints. Run it **after** `terraform apply` of Parts 1 to 3 so the plan in CI has nothing to recreate. Make sure `config/dev.tfvars` matches your local `terraform.tfvars` (workload, environment, region, `sql_region` if you use it, and tags), or the first CI plan shows differences (different names mean every resource is replaced).
+Migrate your local state once with the `terraform init -migrate-state -backend-config=...` command the bootstrap script prints. Run it **after** `terraform apply` so the plan in CI has nothing to recreate. Make sure `config/dev.tfvars` matches your local `terraform.tfvars` (workload, environment, region, `sql_region` if you use it, and tags), or the first CI plan shows differences (different names mean every resource is replaced).
 
 Things worth knowing:
 - **OIDC subject format.** Newer GitHub organizations put immutable IDs in the token subject (`repo:org@<id>/repo@<id>`). The bootstrap script reads the right prefix from GitHub. If you create federated credentials by hand, copy the subject from the error message of a failed login (`AADSTS700213`) or from `gh api repos/<org>/<repo>/actions/oidc/customization/sub`.
