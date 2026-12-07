@@ -37,6 +37,17 @@ The lab is additive: each part only **adds** files, so you never edit or delete 
 | `part4-cicd/` | GitHub Actions (CI and CD), remote state backend, bootstrap script, Dependabot, Copilot instructions |
 | `solution/` | Everything merged. Copy from here if you fall behind |
 
+## Quick start: clone, fill in one file, deploy
+
+**Use the `lab` folder.** It holds the whole project (network, Key Vault, SQL, web app) in one place, so you deploy everything in one go. Nothing to copy.
+
+1. `git clone https://github.com/rebmid/avm-appsvc-lab.git C:\src\avm-appsvc-lab`
+2. In VS Code: **File > Open Folder**, choose `C:\src\avm-appsvc-lab\lab`, then **Terminal > New Terminal**.
+3. `Copy-Item .\terraform.tfvars.example .\terraform.tfvars`, open `terraform.tfvars`, fill in your values (SQL admin, resource group, tags), save.
+4. `terraform init`, then `terraform plan -out tfplan`, then `terraform apply tfplan`.
+
+`terraform.tfvars` in `lab` is the only file you type into. The other folders are for the facilitator: `starter` and `part1` to `part3` are the same lab split into teaching layers, `solution` is the lab plus the pipeline, and `part4-cicd` is the GitHub Actions demo. The step-by-step sections below describe that layered route; ignore them for the one-go route.
+
 ## Prerequisites
 
 - **Terraform 1.16 or later** (the Log Analytics AVM module requires it; check with `terraform version`), Azure CLI, Git, VS Code with the HashiCorp Terraform extension
@@ -261,7 +272,7 @@ If you lost your state (rebuilt laptop, deleted folder), delete the group direct
 
 ```powershell
 terraform destroy
-az resource list -g <your resource group> --tag purpose=terraform-workshop-sandbox -o table     # prints nothing when the lab is gone
+az resource list -g <your resource group> --query "[?tags.purpose=='terraform-workshop-sandbox'].{name:name,resourceType:type}" -o table     # prints nothing when the lab is gone (az cannot combine --tag with -g, so this filters with a query)
 ```
 
 Keep the state until you have destroyed. If you lost it, do not delete the group: ask whoever owns it to empty it, or remove the lab's resources in the portal (they carry the tags from your `tags` variable).
